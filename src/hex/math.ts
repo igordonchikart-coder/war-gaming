@@ -1,8 +1,12 @@
-import type { Axial } from './types'
+/** Odd-q offset cell: column `q`, row `r`. */
+export interface Axial {
+  q: number
+  r: number
+}
 
 /**
  * Flat-top orientation (Red Blob Games) — horizontal edges on top and bottom.
- * Matches Map2.png printed grid (and the prior Hanko sheet).
+ * Matches the printed flat-top grid on the map underlay.
  *
  * Stored (q, r) are **odd-q** offset coordinates: vertical columns, odd columns
  * shoved down — the usual rectangular layout for flat-top hexes
@@ -112,4 +116,82 @@ export function pixelToAxial(x: number, y: number, size: number): Axial {
 
 export function tileKey(q: number, r: number): string {
   return `${q},${r}`
+}
+
+/** The two corners of the border shared by neighboring hexes, in hex-local pixels. */
+export function sharedSideCorners(
+  q1: number,
+  r1: number,
+  q2: number,
+  r2: number,
+  size: number,
+): [{ x: number; y: number }, { x: number; y: number }] {
+  const a = axialToPixel(q1, r1, size)
+  const b = axialToPixel(q2, r2, size)
+  const nearest = [...hexCorners(a.x, a.y, size)].sort((p, c) => {
+    const dp = (p.x - b.x) ** 2 + (p.y - b.y) ** 2
+    const dc = (c.x - b.x) ** 2 + (c.y - b.y) ** 2
+    return dp - dc
+  })
+  return [nearest[0]!, nearest[1]!]
+}
+
+/** The shared border, pulled in slightly so strokes of adjacent sides do not cross. */
+export function sharedSideSegment(
+  q1: number,
+  r1: number,
+  q2: number,
+  r2: number,
+  size: number,
+): [{ x: number; y: number }, { x: number; y: number }] {
+  const [p, c] = sharedSideCorners(q1, r1, q2, r2, size)
+  const mid = { x: (p.x + c.x) / 2, y: (p.y + c.y) / 2 }
+  const pull = 0.14
+  return [
+    { x: p.x + (mid.x - p.x) * pull, y: p.y + (mid.y - p.y) * pull },
+    { x: c.x + (mid.x - c.x) * pull, y: c.y + (mid.y - c.y) * pull },
+  ]
+}
+
+function distanceToSegment(
+  px: number,
+  py: number,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+): number {
+  const dx = bx - ax
+  const dy = by - ay
+  const len2 = dx * dx + dy * dy
+  if (len2 === 0) return Math.hypot(px - ax, py - ay)
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2))
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+}
+
+/**
+ * The neighbor whose shared border is closest to a hex-local point.
+ * `accept` drops off-map neighbors. Returns null when every border is farther than `maxDistance`.
+ */
+export function nearestHexEdge(
+  q: number,
+  r: number,
+  x: number,
+  y: number,
+  size: number,
+  maxDistance: number,
+  accept: (neighbor: Axial) => boolean,
+): Axial | null {
+  let best: Axial | null = null
+  let bestDistance = maxDistance
+  for (const neighbor of oddqNeighbors(q, r)) {
+    if (!accept(neighbor)) continue
+    const [p, c] = sharedSideCorners(q, r, neighbor.q, neighbor.r, size)
+    const distance = distanceToSegment(x, y, p.x, p.y, c.x, c.y)
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = neighbor
+    }
+  }
+  return best
 }

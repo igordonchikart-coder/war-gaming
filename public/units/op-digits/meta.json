@@ -1,0 +1,42 @@
+{
+  "0": {
+    "src": "2gd-111-1",
+    "kind": "ap-badge"
+  },
+  "1": {
+    "src": "133-augsburg-1",
+    "kind": "op-badge"
+  },
+  "2": {
+    "src": "1sich-augsburg-0",
+    "kind": "op-badge"
+  },
+  "3": {
+    "src": "2gd-111-0",
+    "kind": "op-badge"
+  },
+  "4": {
+    "src": "33rpd-104-0",
+    "kind": "ap-badge"
+  },
+  "5": {
+    "src": "2gd-136-0",
+    "kind": "op-badge"
+  },
+  "6": {
+    "src": "gd-tiger-0",
+    "kind": "op-badge"
+  },
+  "7": {
+    "src": "template+font",
+    "kind": "synth"
+  },
+  "8": {
+    "src": "template+font",
+    "kind": "synth"
+  },
+  "9": {
+    "src": "template+font",
+    "kind": "synth"
+  }
+}

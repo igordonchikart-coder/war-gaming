@@ -1,10 +1,28 @@
 <!doctype html>
-<html lang="ru">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>War Gaming — редактор карты</title>
+    <title>München 1944</title>
+    <link
+      rel="preload"
+      as="image"
+      href="/splash/boxart-2-1920.webp"
+      type="image/webp"
+      imagesrcset="/splash/boxart-2-1920.webp 1920w, /splash/boxart-2.webp 3200w"
+      imagesizes="100vw"
+    />
+    <link
+      rel="preload"
+      as="image"
+      href="/splash/loader-1920.webp"
+      type="image/webp"
+    />
+    <style>
+      /* Instant dark shell before JS — avoids blank/white flash. */
+      html, body { margin: 0; background: #0c0f12; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

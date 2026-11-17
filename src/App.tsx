@@ -1,4 +1,4 @@
-import { MapEditor } from './components/MapEditor'
+import { MapEditor } from './editor/MapEditor'
 import './App.css'
 
 export default function App() {
