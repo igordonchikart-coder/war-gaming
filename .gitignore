@@ -34,3 +34,5 @@ public/map/Map2.png
 public/map/Map2.jpg
 public/map/Map2.webp
 *.psd
+.vercel
+.env*

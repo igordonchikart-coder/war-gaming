@@ -1596,7 +1596,7 @@ export function HexCanvas({
   const fitTargetRef = useRef(fitTarget)
   fitTargetRef.current = fitTarget
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     viewportFitRef.current = viewportFit
   }, [viewportFit])
 
@@ -1892,8 +1892,9 @@ export function HexCanvas({
     else if (mode === 'width') fitWidth()
   }
 
-  // Keep the sheet at least as wide as the viewport. Contain is the only smaller overview.
-  useEffect(() => {
+  // Fit before paint so the saved 100%/126% scale never flashes on first open.
+  // Contain is the only mode allowed to show the sheet narrower than the viewport.
+  useLayoutEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) return
 

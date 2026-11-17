@@ -705,6 +705,58 @@
 
 /* Full-bleed map area */
 
+.admin-access-gate {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(circle at 50% 15%, rgba(179, 148, 84, 0.14), transparent 38%),
+    #0f1216;
+  color: #ece8dc;
+  text-align: center;
+}
+
+.admin-access-gate__card {
+  width: min(460px, 100%);
+  padding: 42px 34px;
+  border: 1px solid rgba(198, 171, 111, 0.42);
+  border-radius: 14px;
+  background: rgba(22, 25, 28, 0.96);
+  box-shadow: 0 22px 70px rgba(0, 0, 0, 0.46);
+}
+
+.admin-access-gate__eyebrow {
+  color: #c7ac70;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.admin-access-gate h1 {
+  margin: 12px 0 8px;
+  font-size: clamp(26px, 5vw, 38px);
+}
+
+.admin-access-gate p {
+  margin: 0 0 24px;
+  color: #aaa89f;
+}
+
+.admin-access-gate a {
+  display: inline-flex;
+  min-height: 42px;
+  align-items: center;
+  padding: 0 18px;
+  border: 1px solid #b59a61;
+  border-radius: 7px;
+  background: #b59a61;
+  color: #151719;
+  font-weight: 800;
+  text-decoration: none;
+}
+
 .editor__body {
   position: relative;
   flex: 1 1 auto;

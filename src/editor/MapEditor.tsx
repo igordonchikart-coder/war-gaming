@@ -168,14 +168,9 @@ function clampViewZoom(n: number): number {
   return Math.min(MAX_VIEW_SCALE, Math.max(MIN_VIEW_SCALE, n))
 }
 
-/**
- * Home frame: whole sheet in view (`contain`), not edge-to-edge width zoom.
- * A saved manual (`free`) zoom is kept.
- */
-function frameOnOpen(saved: ViewportFitMode | undefined): ViewportFitMode {
-  if (saved === 'free') return 'free'
-  if (saved === 'width') return 'width'
-  return 'contain'
+/** Every session opens edge-to-edge; saved zoom never overrides the viewport. */
+function frameOnOpen(_saved: ViewportFitMode | undefined): ViewportFitMode {
+  return 'width'
 }
 
 function buildMapAlign(
@@ -275,7 +270,8 @@ function applyMapAlignToState(
   if (frame === 'free' && persist.viewZoom !== undefined) {
     setters.setViewScale(clampViewZoom(persist.viewZoom))
   }
-  if (persist.layerMode) setters.setLayerMode(persist.layerMode)
+  // The printed map is the clean play default. HEX remains available manually.
+  setters.setLayerMode('map')
   if (persist.gridOpacity !== undefined) setters.setGridOpacity(persist.gridOpacity)
 }
 
@@ -3675,7 +3671,7 @@ function documentFromParsed(
         ? clampViewZoom(persist.viewZoom)
         : 1,
     viewportFit,
-    layerMode: persist.layerMode ?? 'both',
+    layerMode: 'map' as MapLayerMode,
     gridOpacity: persist.gridOpacity ?? 0.45,
   }
 }
@@ -3707,8 +3703,8 @@ function loadInitialDocument(): {
     map: bundled,
     align: { ...AUTO_CALIBRATION },
     viewZoom: 1,
-    viewportFit: 'contain' as ViewportFitMode,
-    layerMode: 'both' as MapLayerMode,
+    viewportFit: 'width' as ViewportFitMode,
+    layerMode: 'map' as MapLayerMode,
     gridOpacity: 0.45,
   }
 
@@ -3736,7 +3732,7 @@ function loadInitialDocument(): {
           ? clampViewZoom(alignOnly.viewZoom)
           : 1,
       viewportFit,
-      layerMode: alignOnly.layerMode ?? 'both',
+      layerMode: 'map' as MapLayerMode,
       gridOpacity: alignOnly.gridOpacity ?? 0.45,
     }
   }

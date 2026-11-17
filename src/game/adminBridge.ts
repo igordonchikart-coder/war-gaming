@@ -1,4 +1,5 @@
 import type { MapData } from '../map/model/types'
+import { adminMessageTargetOrigin } from './access'
 import type { StatOverrides } from './roster'
 
 export const GAME_BRIDGE_CHANNEL = 'munchen-1944-admin-v1'
@@ -19,7 +20,7 @@ type AdminToGameMessage =
   | { channel: typeof GAME_BRIDGE_CHANNEL; type: 'request-snapshot' }
 
 function targetOrigin(): string {
-  return import.meta.env.VITE_ADMIN_ORIGIN || '*'
+  return adminMessageTargetOrigin()
 }
 
 function post(message: GameToAdminMessage): void {
@@ -39,10 +40,10 @@ export function subscribeAdminBridge(handlers: {
   onHydrate: (snapshot: AdminGameSnapshot) => void
   onRequestSnapshot: () => void
 }): () => void {
-  const allowedOrigin = import.meta.env.VITE_ADMIN_ORIGIN
+  const allowedOrigin = adminMessageTargetOrigin()
   const onMessage = (event: MessageEvent<AdminToGameMessage>) => {
     if (event.source !== window.parent) return
-    if (allowedOrigin && event.origin !== allowedOrigin) return
+    if (allowedOrigin !== '*' && event.origin !== allowedOrigin) return
     const message = event.data
     if (!message || message.channel !== GAME_BRIDGE_CHANNEL) return
     if (message.type === 'hydrate') handlers.onHydrate(message.snapshot)
