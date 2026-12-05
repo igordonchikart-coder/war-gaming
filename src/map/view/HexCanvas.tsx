@@ -497,6 +497,8 @@ function drawAnchorEdges(
 }
 
 const counterSprites = new Map<string, HTMLImageElement>()
+/** Extra redraw hooks while a counter sheet is still decoding (main + overlay). */
+const counterSpriteWaiters = new Map<string, Set<() => void>>()
 
 /** Original counter art from public/units. Null until the file has loaded. */
 function counterSprite(id: string, step: 0 | 1, onLoad: () => void): HTMLImageElement | null {
@@ -505,11 +507,27 @@ function counterSprite(id: string, step: 0 | 1, onLoad: () => void): HTMLImageEl
   if (!img) {
     img = new Image()
     img.decoding = 'async'
-    img.onload = onLoad
+    img.onload = () => {
+      const waiters = counterSpriteWaiters.get(key)
+      counterSpriteWaiters.delete(key)
+      waiters?.forEach((notify) => notify())
+    }
+    img.onerror = () => {
+      counterSpriteWaiters.delete(key)
+    }
     img.src = `/units/${key}.webp`
     counterSprites.set(key, img)
   }
-  return img.complete && img.naturalWidth > 0 ? img : null
+  if (!(img.complete && img.naturalWidth > 0)) {
+    let waiters = counterSpriteWaiters.get(key)
+    if (!waiters) {
+      waiters = new Set()
+      counterSpriteWaiters.set(key, waiters)
+    }
+    waiters.add(onLoad)
+    return null
+  }
+  return img
 }
 
 const markSprites = new Map<string, HTMLImageElement>()
@@ -1344,6 +1362,9 @@ function drawUnits(
       })
       continue
     }
+    // Overlay sits above the main sheet; never paint badge placeholders there or
+    // they stick on top of the real kraft art after the sprite finishes loading.
+    if (overlayPass) continue
     const left = cx - chipW / 2
     const top = cy - chipH / 2
     const colors = SIDE_COLORS[def.side]
@@ -3441,6 +3462,8 @@ export function HexCanvas({
       drawCityCenterMarks(ctx, map, layout.originX, layout.originY)
       drawBridgeCenterMarks(ctx, map, layout.originX, layout.originY)
     }
+    // Keep the hatch-above counter layer in sync when kraft art finishes loading.
+    paintUnitsOverlayRef.current()
     // ±OP floaters animate on a DOM layer (scheduleOpFloaterDom) — no full composite loop.
   }
 
