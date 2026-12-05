@@ -508,10 +508,20 @@ function counterSprite(id: string, step: 0 | 1, onLoad: () => void): HTMLImageEl
   if (!img) {
     img = new Image()
     img.decoding = 'async'
-    img.onload = () => {
+    const flush = () => {
       const waiters = counterSpriteWaiters.get(key)
       counterSpriteWaiters.delete(key)
       waiters?.forEach((notify) => notify())
+    }
+    img.onload = () => {
+      // Wait for decode so a redraw never composites a half-ready frame under
+      // the hatch overlay (that race left badge chips stuck on kraft art).
+      const decoded = img!.decode?.()
+      if (decoded && typeof (decoded as Promise<void>).then === 'function') {
+        ;(decoded as Promise<void>).then(flush, flush)
+      } else {
+        flush()
+      }
     }
     img.onerror = () => {
       counterSpriteWaiters.delete(key)
@@ -1331,8 +1341,6 @@ function drawUnits(
 ) {
   const overlayPass = !!opts?.overlayPass
   if (!overlayPass) syncOpFloaters(map)
-  const chipW = 18
-  const chipH = 22
   const hideIds = new Set<string>()
   if (preview?.id) hideIds.add(preview.id)
   if (moveAnim?.id) hideIds.add(moveAnim.id)
@@ -1353,57 +1361,23 @@ function drawUnits(
     const tint =
       frame === 'selected' ? SIDE_FRAME_SELECTED[def.side] : SIDE_FRAME[def.side]
     const sprite = spriteFor(placed.id, step)
-    if (sprite) {
-      drawCounterSprite(ctx, sprite, cx, cy, 1, frame, {
-        ap: def.ap[step],
-        op: rem,
-      }, {
-        tint,
-      })
+    if (!sprite) {
+      // Never paint faction badge placeholders on the map. They sit on the
+      // hatch-above overlay and stick over real kraft art after decode.
       continue
     }
-    // Overlay sits above the main sheet; never paint badge placeholders there or
-    // they stick on top of the real kraft art after the sprite finishes loading.
-    if (overlayPass) continue
-    const left = cx - chipW / 2
-    const top = cy - chipH / 2
-    const colors = SIDE_COLORS[def.side]
-    ctx.save()
-    ctx.beginPath()
-    ctx.roundRect(left, top, chipW, chipH, 2)
-    ctx.fillStyle = colors.fill
-    ctx.fill()
-    if (step === 1) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)'
-      ctx.fill()
-    }
-    ctx.lineWidth = 1
-    ctx.strokeStyle = 'rgba(90, 70, 45, 0.45)'
-    ctx.stroke()
-    ctx.fillStyle = colors.ink
-    ctx.textBaseline = 'middle'
-    ctx.textAlign = 'center'
-    ctx.font = `700 ${def.badge.length > 2 ? 6 : 8}px ui-sans-serif, sans-serif`
-    ctx.fillText(def.badge, left + chipW / 2, top + chipH / 2)
-    drawSoftFrame(ctx, left, top, chipW, chipH, frame, tint)
-    ctx.restore()
-    drawOpBadge(ctx, left, top, chipW, chipH, rem)
+    drawCounterSprite(ctx, sprite, cx, cy, 1, frame, {
+      ap: def.ap[step],
+      op: rem,
+    }, {
+      tint,
+    })
   }
   if (!overlayPass && preview && preview.id !== moveAnim?.id) {
     const { x, y } = axialToPixel(preview.q, preview.r, HEX_SIZE)
     const sprite = spriteFor(preview.id, preview.step)
     if (sprite) {
       drawCounterSprite(ctx, sprite, x + originX, y + originY, 0.88, 'selected')
-    } else {
-      const left = x + originX - chipW / 2
-      const top = y + originY - chipH / 2
-      ctx.save()
-      ctx.globalAlpha = 0.75
-      ctx.beginPath()
-      ctx.roundRect(left, top, chipW, chipH, 2)
-      ctx.fillStyle = '#e2c16b'
-      ctx.fill()
-      ctx.restore()
     }
   }
   if (!overlayPass) {
