@@ -4,7 +4,7 @@ import type { Side } from './roster'
 import { ROSTER, unitById } from './roster'
 import type { MapData, PlacedUnit, Terrain } from '../map/model/types'
 import { getTerrain } from '../map/model/map'
-import { oddqNeighbors } from '../hex/math'
+import { oddqDistance, oddqNeighbors } from '../hex/math'
 
 export type CharacterId =
   | 'elsa-weisswald'
@@ -32,12 +32,23 @@ export interface CharacterDef {
   condition: string
 }
 
+export interface CharacterUnitEffect {
+  characterId: CharacterId
+  name: string
+  badge: string
+  /** Filled star = condition currently met; hollow star = assigned but conditional. */
+  tokenBadge: string
+  bonus: string
+  condition: string
+  active: boolean | null
+}
+
 export const CHARACTERS: readonly CharacterDef[] = [
   {
     id: 'elsa-weisswald',
     name: 'Elsa Weisswald',
     role: 'Spy',
-    side: 'loyal',
+    side: 'bears',
     src: '/characters/elsa-weisswald.webp',
     attach: 'faction',
     bonus: '+1 AP to all Red Bears regiments when attacking Loyalists.',
@@ -131,15 +142,86 @@ export function characterById(id: string): CharacterDef | undefined {
   return BY_ID.get(id as CharacterId)
 }
 
+function characterMarker(id: CharacterId): string | null {
+  if (id === 'karl-weber') return '+1 OP'
+  if (id === 'ernst-von-stahl') return '+2 AP'
+  if (
+    id === 'elsa-weisswald' ||
+    id === 'hannah-mueller' ||
+    id === 'helga-weisswald' ||
+    id === 'walter-kruger' ||
+    id === 'michael-von-lock'
+  ) return '+1 AP'
+  // Friedrich and Otto grant separate transport / APC tokens; those tokens are
+  // the visible per-unit marker and must not be duplicated here.
+  return null
+}
+
+/** Character bonuses assigned to this counter, including conditional ones. */
+export function characterUnitEffects(map: MapData, unitId: string): CharacterUnitEffect[] {
+  const def = unitById(unitId)
+  if (!def) return []
+  const placed = (map.units ?? []).find((unit) => unit.id === unitId) ?? null
+  const effects: CharacterUnitEffect[] = []
+
+  for (const assignment of map.characters ?? []) {
+    const character = characterById(assignment.characterId)
+    if (!character) continue
+    const badge = characterMarker(character.id)
+    if (!badge) continue
+
+    let applies = false
+    let active: boolean | null = null
+    if (character.id === 'elsa-weisswald') applies = def.side === 'bears'
+    if (character.id === 'hannah-mueller') {
+      applies = def.side === 'loyal' && assignment.formation === def.formation
+      if (applies) active = formationClustered(map, def.formation)
+    }
+    if (character.id === 'helga-weisswald') {
+      applies = def.side === 'bears'
+      if (applies && placed) active = terrainAt(map, placed) === 'forest'
+    }
+    if (character.id === 'karl-weber') {
+      applies = def.side === 'free' && assignment.formation === def.formation
+    }
+    if (character.id === 'walter-kruger') {
+      applies = def.side === 'fenrir'
+      if (applies && placed) active = oddqDistance(placed, { q: 25, r: 0 }) <= 1
+    }
+    if (character.id === 'michael-von-lock') {
+      applies = def.side === 'free' && assignment.formation === def.formation
+    }
+    if (character.id === 'ernst-von-stahl') {
+      applies =
+        def.side === 'loyal' &&
+        unitId === 'gd-tiger' &&
+        assignment.formation === def.formation
+    }
+    if (!applies) continue
+
+    effects.push({
+      characterId: character.id,
+      name: character.name,
+      badge,
+      tokenBadge: `${active === true ? '★' : '☆'}${badge.replace(' AP', '').replace(' OP', '')}`,
+      bonus: character.bonus,
+      condition: character.condition,
+      active,
+    })
+  }
+  return effects
+}
+
 export function isCharacterId(raw: unknown): raw is CharacterId {
   return typeof raw === 'string' && BY_ID.has(raw as CharacterId)
 }
 
 /** Formations (divisions) present in the roster. */
-export function rosterFormations(): string[] {
+export function rosterFormations(side?: Side): string[] {
   const seen = new Set<string>()
   const out: string[] = []
   for (const unit of ROSTER) {
+    if (side && unit.side !== side) continue
     if (seen.has(unit.formation)) continue
     seen.add(unit.formation)
     out.push(unit.formation)
@@ -180,11 +262,19 @@ export function bonusOp(map: MapData, unit: PlacedUnit): number {
 
   for (const asg of map.characters ?? []) {
     if (asg.characterId !== 'karl-weber') continue
+    if (def.side !== 'free') continue
     if (asg.formation !== def.formation) continue
-    const terrain = terrainAt(map, unit)
-    if (terrain === 'road' || terrain === 'forest') extra += 1
+    extra += 1
   }
   return extra
+}
+
+export function hasKarlWeberBonus(map: MapData, unit: PlacedUnit): boolean {
+  const def = unitById(unit.id)
+  const formation = def?.formation
+  return def?.side === 'free' && !!formation && (map.characters ?? []).some(
+    (asg) => asg.characterId === 'karl-weber' && asg.formation === formation,
+  )
 }
 
 /** Extra attack AP from characters + APC tokens (defender context optional). */
@@ -212,13 +302,13 @@ export function bonusAttackAp(
       if (atk.side === 'bears' && defSide === 'loyal') extra += 1
     }
     if (asg.characterId === 'hannah-mueller' && asg.formation === atk.formation) {
-      if (formationClustered(map, atk.formation)) extra += 1
+      if (atk.side === 'loyal' && formationClustered(map, atk.formation)) extra += 1
     }
     if (asg.characterId === 'michael-von-lock' && asg.formation === atk.formation) {
-      if (defTerrain === 'field') extra += 1
+      if (atk.side === 'free' && defTerrain === 'field') extra += 1
     }
     if (asg.characterId === 'ernst-von-stahl' && asg.formation === atk.formation) {
-      if (attacker.id === 'gd-tiger' && defTerrain === 'town') extra += 2
+      if (atk.side === 'loyal' && attacker.id === 'gd-tiger' && defTerrain === 'town') extra += 2
     }
   }
   return extra
@@ -236,12 +326,12 @@ export function bonusDefenseAp(map: MapData, defender: PlacedUnit): number {
       extra += 1
     }
     if (asg.characterId === 'walter-kruger' && def.side === 'fenrir') {
-      // Tannenfels castle hex is not yet pinned on the map — bonus noted in UI when assigned.
-      // When a castle hex is marked later, gate on adjacency. For now apply only if meta set.
-      if (asg.meta === 'tannenfels') extra += 1
+      // Printed München board: Tannenfels is the top-right castle hex (25,0).
+      if (oddqDistance(defender, { q: 25, r: 0 }) <= 1) extra += 1
     }
+    // Card: +1 AP to each regiment of the attached division when clustered — attack and defense.
     if (asg.characterId === 'hannah-mueller' && asg.formation === def.formation) {
-      if (formationClustered(map, def.formation)) extra += 1
+      if (def.side === 'loyal' && formationClustered(map, def.formation)) extra += 1
     }
   }
   return extra

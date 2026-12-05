@@ -10,12 +10,11 @@ import { CloseGlyph } from './sheetIcons'
 
 interface CharactersSheetProps {
   assignments: CharacterAssignment[]
-  onAssign: (characterId: CharacterId, formation: string | null) => void
+  onAssign: (characterId: CharacterId, formation: string | null, inPlay?: boolean) => void
   onClose: () => void
 }
 
 export function CharactersSheet({ assignments, onAssign, onClose }: CharactersSheetProps) {
-  const formations = rosterFormations()
   const byChar = new Map(assignments.map((a) => [a.characterId, a]))
 
   return (
@@ -27,11 +26,12 @@ export function CharactersSheet({ assignments, onAssign, onClose }: CharactersSh
         </button>
       </header>
       <p className="aid__note aid__note--lead">
-        Attach a card to a division. Faction-wide cards still need a formation pick for tracking.
+        Division cards attach to one formation. Faction and token cards only need to be put in play.
       </p>
       <ul className="char-list">
         {CHARACTERS.map((ch) => {
           const asg = byChar.get(ch.id)
+          const formations = rosterFormations(ch.side)
           return (
             <li key={ch.id} className="char-card">
               <img className="char-card__art" src={ch.src} alt={ch.name} draggable={false} />
@@ -41,23 +41,34 @@ export function CharactersSheet({ assignments, onAssign, onClose }: CharactersSh
                   {ch.role} · {SIDE_LABELS[ch.side]}
                 </div>
                 <p className="char-card__bonus">{ch.bonus}</p>
-                <label className="char-card__assign">
-                  <span>Division</span>
-                  <select
-                    value={asg?.formation ?? ''}
-                    onChange={(e) => {
-                      const v = e.target.value
-                      onAssign(ch.id, v ? v : null)
-                    }}
-                  >
-                    <option value="">— not in play —</option>
-                    {formations.map((f) => (
-                      <option key={f} value={f}>
-                        {f}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                {ch.attach === 'division' ? (
+                  <label className="char-card__assign">
+                    <span>Division</span>
+                    <select
+                      value={asg?.formation ?? ''}
+                      onChange={(e) => {
+                        const v = e.target.value
+                        onAssign(ch.id, v ? v : null)
+                      }}
+                    >
+                      <option value="">— not in play —</option>
+                      {formations.map((f) => (
+                        <option key={f} value={f}>
+                          {f}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <label className="char-card__toggle">
+                    <input
+                      type="checkbox"
+                      checked={!!asg}
+                      onChange={(event) => onAssign(ch.id, null, event.currentTarget.checked)}
+                    />
+                    <span>{ch.attach === 'faction' ? 'Faction card in play' : 'Token card in play'}</span>
+                  </label>
+                )}
               </div>
             </li>
           )

@@ -1,6 +1,8 @@
 /**
  * Bump when shipped underlay / calibration changes so stale localStorage
  * cannot override a fresh board.
+ * v33: unique city-center hexes + shipped town/bridge marks in defaultBoard.
+ * v32: hand-verified rivers/bridges promoted to defaultBoard.json.
  * v31: promote the user-verified localhost calibration to the shipped default.
  * v30: original sheet, one scale, native aspect (no stretch).
  * v29: manual hex-corner points (no shipped auto-calib warp).
@@ -10,16 +12,18 @@
  * v25: dense TPS warpMesh on map.webp (5120×2976).
  * v24: single map.webp (5120×2976 lossless), empty fitWidth calib — user recalibrates.
  */
-export const STORAGE_KEY = 'war-gaming-map-v31'
+export const STORAGE_KEY = 'war-gaming-map-v33'
 /** Separate key for last calibration snapshot (mirrors mapAlign in the map JSON). */
-export const ALIGN_STORAGE_KEY = 'war-gaming-map-align-v31'
-/** Explicit Play save slot (units, date, weather, board). Load restores this. */
-export const GAME_SAVE_KEY = 'war-gaming-game-v1'
+export const ALIGN_STORAGE_KEY = 'war-gaming-map-align-v33'
+/** Play save slot (units, date, weather, board). Bump when fields change incompatibly. */
+export const GAME_SAVE_KEY = 'war-gaming-game-v2'
+export const LEGACY_GAME_SAVE_KEYS = ['war-gaming-game-v1'] as const
 /**
  * Older map slots. Migrate board into v27 when empty — strip mapAlign so the
  * shipped dense warpMesh is not overwritten by a stale align.
  */
 export const LEGACY_MAP_KEYS = [
+  'war-gaming-map-v31',
   'war-gaming-map-v30',
   'war-gaming-map-v29',
   'war-gaming-map-v28',
@@ -49,6 +53,7 @@ export const LEGACY_MAP_KEYS = [
   'war-gaming-map-v1',
 ] as const
 export const LEGACY_ALIGN_KEYS = [
+  'war-gaming-map-align-v31',
   'war-gaming-map-align-v30',
   'war-gaming-map-align-v29',
   'war-gaming-map-align-v28',
@@ -77,7 +82,31 @@ export const LEGACY_ALIGN_KEYS = [
   'war-gaming-map-align-v2',
   'war-gaming-map-align-v1',
 ] as const
-export const LEGACY_STORAGE_KEYS = [...LEGACY_MAP_KEYS, ...LEGACY_ALIGN_KEYS] as const
+/** Dropped without migrate — v32 lacked unique city centers / full shipped marks. */
+const DISCARD_STORAGE_KEYS = [
+  'war-gaming-map-v32',
+  'war-gaming-map-align-v32',
+] as const
+export const LEGACY_STORAGE_KEYS = [
+  ...LEGACY_MAP_KEYS,
+  ...LEGACY_ALIGN_KEYS,
+  ...DISCARD_STORAGE_KEYS,
+] as const
+
+/** Current Play save, then older game slots. */
+export function readGameSaveFromStorage(): string | null {
+  try {
+    const current = localStorage.getItem(GAME_SAVE_KEY)
+    if (current) return current
+    for (const key of LEGACY_GAME_SAVE_KEYS) {
+      const raw = localStorage.getItem(key)
+      if (raw) return raw
+    }
+  } catch {
+    // ignore quota / private mode
+  }
+  return null
+}
 
 /** Copy newest legacy board into current slot when empty; drop stale align keys. */
 export function migrateAndClearLegacyStorage() {

@@ -14,6 +14,89 @@ export interface EquipmentToken {
   title: string
 }
 
+export interface EquipmentRule {
+  /** Short line printed directly on the equipment picker. */
+  shortEffect: string
+  /** Full reminder shown for the armed card. */
+  effect: string
+  usedBy: string
+  spend: string
+  pages: string
+}
+
+export const EQUIPMENT_RULES: Readonly<Record<EquipmentKind, EquipmentRule>> = {
+  'ammo-20': {
+    shortEffect: '+1 AP / intercept',
+    effect: 'Powers a Flak or Luchs active ability: fire support, Stuka interception, or reconnaissance blocking as applicable.',
+    usedBy: 'Flak · Luchs',
+    spend: 'Remove one 20 mm card for the declared active use.',
+    pages: '20–22, 25–27',
+  },
+  'ammo-75': {
+    shortEffect: '+1 or +2 AP',
+    effect: 'Powers a 75 mm assault-gun support ability or the E-50 armored-breakthrough bonus.',
+    usedBy: 'StuG · E-10 · E-50',
+    spend: 'Remove one 75 mm card for the declared active use.',
+    pages: '22, 25–27',
+  },
+  'ammo-88': {
+    shortEffect: '+2 AP',
+    effect: 'Powers the Tiger armored-breakthrough bonus when its terrain and target conditions allow it.',
+    usedBy: 'Tiger',
+    spend: 'Remove one 88 mm card for the declared breakthrough.',
+    pages: '22, 25–27',
+  },
+  'ammo-150': {
+    shortEffect: '+1 AP support',
+    effect: 'Adds artillery support to one eligible friendly attack within two hexes.',
+    usedBy: '150 mm artillery',
+    spend: 'Remove one 150 mm card; the battery must be ready and outside enemy ZOC.',
+    pages: '22, 25–27',
+  },
+  mines: {
+    shortEffect: 'Lay a minefield',
+    effect: 'Lets the Loyalist sapper prepare a minefield on an eligible empty city or bridge hex. Work completes after one day.',
+    usedBy: 'Sapper',
+    spend: 'Remove one mine card when the engineering work begins.',
+    pages: '16–19, 23, 25–27',
+  },
+  assault: {
+    shortEffect: '+2 AP assault',
+    effect: 'Adds the assault-company bonus against a city target or across a bridge / pontoon.',
+    usedBy: 'Assault company',
+    spend: 'Remove one assault card for the declared attack.',
+    pages: '23, 25–27',
+  },
+  recon: {
+    shortEffect: 'Cancel attack / no ZOC',
+    effect: 'Cancels one declared attack against the regiment, or enables one stealth move that ignores enemy ZOC restrictions.',
+    usedBy: 'Recon company',
+    spend: 'Remove one reconnaissance card for each activation; enemy Luchs may block the ability.',
+    pages: '20–21, 24–27',
+  },
+  engineer: {
+    shortEffect: 'One-day engineering',
+    effect: 'Builds or dismantles a pontoon and clears mines with an eligible pioneer. The regiment cannot move or attack during the work.',
+    usedBy: 'Pioneer · Sapper',
+    spend: 'Remove one engineering card when work begins.',
+    pages: '15–19, 24–27',
+  },
+  medical: {
+    shortEffect: 'One-day recovery',
+    effect: 'Starts treatment of one reduced friendly regiment in an eligible city covered by the medical company. The patient heals after one complete game day (on the second date advance).',
+    usedBy: 'Medical company',
+    spend: 'Remove one medical card; movement or an enemy attack cancels treatment.',
+    pages: '23, 25–27',
+  },
+  'at-weapons': {
+    shortEffect: '+1 AP vs armor',
+    effect: 'Adds the anti-tank-company attack bonus against an armored or self-propelled target.',
+    usedBy: 'Anti-tank company',
+    spend: 'Remove one anti-tank card for the declared active bonus.',
+    pages: '23, 25–27',
+  },
+}
+
 export const EQUIPMENT_TOKENS: readonly EquipmentToken[] = [
   {
     "id": "assault-red",
@@ -168,6 +251,10 @@ const BY_ID = new Map(EQUIPMENT_TOKENS.map((t) => [t.id, t]))
 
 export function equipmentById(id: string): EquipmentToken | undefined {
   return BY_ID.get(id)
+}
+
+export function equipmentRule(kind: EquipmentKind): EquipmentRule {
+  return EQUIPMENT_RULES[kind]
 }
 
 export function isEquipmentId(raw: unknown): raw is string {

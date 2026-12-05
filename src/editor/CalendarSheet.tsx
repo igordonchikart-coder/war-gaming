@@ -9,7 +9,8 @@ import {
   type DieFace,
 } from '../game/calendar'
 import type { CampaignDate, CampaignMonth } from '../map/model/types'
-import { WEATHER_LABELS, WEATHER_NOTES } from '../game/move'
+import { weatherLabel, weatherNote } from '../game/move'
+import { useT } from '../i18n'
 import type { Weather } from '../game/tables'
 import { CloseGlyph } from './sheetIcons'
 
@@ -77,7 +78,7 @@ interface CalendarSheetProps {
 function dieOdds(month: CampaignDate['month']): string {
   const counts = new Map<Weather, number>()
   for (const kind of WEATHER_DICE[month]) counts.set(kind, (counts.get(kind) ?? 0) + 1)
-  return [...counts.entries()].map(([kind, count]) => `${count} ${WEATHER_LABELS[kind].toLowerCase()}`).join(' · ')
+  return [...counts.entries()].map(([kind, count]) => `${count} ${weatherLabel(kind).toLowerCase()}`).join(' · ')
 }
 
 export function CalendarSheet({
@@ -92,6 +93,7 @@ export function CalendarSheet({
   onFace,
   onClose,
 }: CalendarSheetProps) {
+  const t = useT()
   const month = CAMPAIGN_MONTHS.find((row) => row.month === date.month)!
   const scrollRef = useRef<HTMLDivElement>(null)
   const shownFace = previewFace ?? face
@@ -112,10 +114,10 @@ export function CalendarSheet({
   }, [date.month, focusWeather])
 
   return (
-    <section className="aid aid--calendar-board" aria-label="Calendar">
+    <section className="aid aid--calendar-board" aria-label={t('calendar.title')}>
       <header className="aid__head">
-        <h2 className="aid__title">Calendar 1944</h2>
-        <button type="button" className="aid__close" onClick={onClose} aria-label="Close calendar">
+        <h2 className="aid__title">{t('calendar.title')} 1944</h2>
+        <button type="button" className="aid__close" onClick={onClose} aria-label={t('calendar.close')}>
           <CloseGlyph size={10} />
         </button>
       </header>
@@ -137,7 +139,7 @@ export function CalendarSheet({
             {formatCampaignDate(date)}
             {isSunday(date) ? ' · Sunday' : ''}
             {' · '}
-            {WEATHER_LABELS[weatherKind]}
+            {weatherLabel(weatherKind)}
           </p>
           <button
             type="button"
@@ -167,8 +169,8 @@ export function CalendarSheet({
                 type="button"
                 className={`die-face${active ? ' is-rolled' : ''}${spinning && active ? ' is-spin' : ''}`}
                 aria-pressed={active}
-                aria-label={`${WEATHER_LABELS[kind]}, face ${dieFace}`}
-                title={`${WEATHER_LABELS[kind]}, face ${dieFace}`}
+                aria-label={`${weatherLabel(kind)}, face ${dieFace}`}
+                title={`${weatherLabel(kind)}, face ${dieFace}`}
                 disabled={spinning}
                 onClick={() => onFace(dieFace)}
               >
@@ -224,7 +226,7 @@ export function CalendarSheet({
       </div>
       <p className="aid__note">
         A new turn advances the date and rolls this month's die. Red days are Sundays. Weather costs are on the
-        bottom of this sheet. {WEATHER_NOTES[weather]}
+        bottom of this sheet. {weatherNote(weather)}
       </p>
     </section>
   )

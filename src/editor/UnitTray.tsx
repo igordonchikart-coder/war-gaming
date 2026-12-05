@@ -1,9 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ROSTER, SIDE_LABELS, setUnitStats, unitById, type Side } from '../game/roster'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import {
+  ROSTER,
+  SIDE_FRAME,
+  SIDE_FRAME_SELECTED,
+  setUnitStats,
+  unitById,
+  type Side,
+} from '../game/roster'
 import { drawCounterStatBadge, drawCounterStats, ensureCounterFont } from '../game/counterFont'
-import type { PlacedUnit } from '../map/model/types'
+import type { MapData, PlacedUnit } from '../map/model/types'
 import { UNIT_DRAG_MIME, beginUnitDrag, endUnitDrag } from '../game/unitDrag'
 import { counterSheetHeight } from '../map/view/HexCanvas'
+import { characterUnitEffects } from '../game/characters'
+import {
+  characterBonusI18n,
+  characterConditionI18n,
+  sideLabelI18n,
+  unitAbilityI18n,
+  unitAbilityTitleI18n,
+  useT,
+} from '../i18n'
 import { CloseGlyph } from './sheetIcons'
 
 const SIDE_ORDER: readonly Side[] = ['free', 'loyal', 'bears', 'fenrir']
@@ -113,26 +129,35 @@ function makeDragGhost(
 
 function CounterCard({
   unitId,
+  map,
   name,
   step,
   selected,
+  eliminated,
   viewScale,
   onArm,
   onFlip,
   onStatsChange,
 }: {
   unitId: string
+  map: MapData
   name: string
   step: 0 | 1
   selected: boolean
+  eliminated: boolean
   viewScale: number
   onArm: (id: string, step: 0 | 1) => void
   onFlip: (id: string, next: 0 | 1) => void
   onStatsChange: () => void
 }) {
+  const t = useT()
   const skipClickRef = useRef(false)
   const flipping = step === 1
   const stats = unitById(unitId)
+  const ability = unitAbilityI18n(stats?.perk)
+  const abilityTitle = unitAbilityTitleI18n(stats?.perk)
+  const characterEffects = characterUnitEffects(map, unitId)
+  const frame = stats ? (selected ? SIDE_FRAME_SELECTED[stats.side] : SIDE_FRAME[stats.side]) : null
 
   function saveStat(face: 0 | 1, kind: 'ap' | 'op', raw: number) {
     const current = unitById(unitId)
@@ -162,12 +187,34 @@ function CounterCard({
   return (
     <div
       role="button"
-      tabIndex={0}
-      draggable
-      className={`unit-tray__card${selected ? ' is-active' : ''}${flipping ? ' is-flipped' : ''}`}
-      title={`${name} — drag onto a hex to place`}
-      aria-label={`${name}, ${step === 0 ? 'full face' : 'reduced'}`}
+      tabIndex={eliminated ? -1 : 0}
+      draggable={!eliminated}
+      className={`unit-tray__card${selected ? ' is-active' : ''}${flipping ? ' is-flipped' : ''}${eliminated ? ' is-eliminated' : ''}`}
+      style={
+        frame
+          ? ({
+              '--chip-frame-idle': frame.stroke,
+              '--chip-frame-hot': frame.stroke,
+              '--chip-frame-selected': frame.stroke,
+              '--chip-card-edge': frame.edge,
+              '--chip-frame-edge': frame.edge,
+              '--chip-frame-edge-hot': frame.edge,
+              '--chip-frame-edge-selected': frame.edge,
+            } as CSSProperties)
+          : undefined
+      }
+      title={
+        eliminated
+          ? t('tray.eliminated', { name })
+          : `${t('tray.dragPlace', { name })}${abilityTitle ? `\n${abilityTitle}` : ''}${
+              characterEffects.length
+                ? `\n${characterEffects.map((effect) => `${effect.name}: ${characterBonusI18n(effect.characterId)} ${characterConditionI18n(effect.characterId)}`).join('\n')}`
+                : ''
+            }`
+      }
+      aria-label={`${name}, ${eliminated ? t('tray.eliminatedShort') : step === 0 ? t('tray.fullFace') : t('tray.reducedFace')}${ability ? `, ${ability.badge}, ${ability.name}` : ''}${characterEffects.map((effect) => `, ${effect.name}, ${effect.badge}`).join('')}`}
       onClick={() => {
+        if (eliminated) return
         if (skipClickRef.current) {
           skipClickRef.current = false
           return
@@ -175,12 +222,17 @@ function CounterCard({
         onArm(unitId, step)
       }}
       onKeyDown={(e) => {
+        if (eliminated) return
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault()
           onArm(unitId, step)
         }
       }}
       onDragStart={(e) => {
+        if (eliminated) {
+          e.preventDefault()
+          return
+        }
         skipClickRef.current = true
         onArm(unitId, step)
         beginUnitDrag({ id: unitId, step })
@@ -213,6 +265,7 @@ function CounterCard({
         className="unit-tray__turn"
         title={step === 0 ? 'Show reduced face' : 'Show full face'}
         aria-label={step === 0 ? 'Flip to reduced face' : 'Flip to full face'}
+        disabled={eliminated}
         draggable={false}
         onPointerDown={(e) => e.stopPropagation()}
         onMouseDown={(e) => e.stopPropagation()}
@@ -244,7 +297,9 @@ function CounterCard({
 }
 
 export function UnitTray({
+  map,
   units,
+  eliminated,
   armedId,
   armedStep,
   onArm,
@@ -253,7 +308,9 @@ export function UnitTray({
   onStatsChange,
   viewScale = 1,
 }: {
+  map: MapData
   units: readonly PlacedUnit[]
+  eliminated: readonly string[]
   armedId: string | null
   armedStep: 0 | 1
   onArm: (id: string, step?: 0 | 1) => void
@@ -262,9 +319,13 @@ export function UnitTray({
   onStatsChange: () => void
   viewScale?: number
 }) {
+  const t = useT()
   const placed = useMemo(() => new Map(units.map((unit) => [unit.id, unit])), [units])
+  const lost = useMemo(() => new Set(eliminated), [eliminated])
   const armed = armedId ? unitById(armedId) : undefined
   const armedWhere = armedId ? placed.get(armedId) : undefined
+  const armedAbility = unitAbilityI18n(armed?.perk)
+  const armedCharacterEffects = armedId ? characterUnitEffects(map, armedId) : []
   const [side, setSide] = useState<Side>(() => armed?.side ?? 'free')
   const [faces, setFaces] = useState<Record<string, 0 | 1>>({})
 
@@ -314,7 +375,7 @@ export function UnitTray({
       <div className="unit-tray__factions" role="tablist" aria-label="Faction">
         {SIDE_ORDER.map((id) => {
           const total = ROSTER.filter((unit) => unit.side === id).length
-          const left = ROSTER.filter((unit) => unit.side === id && !placed.has(unit.id)).length
+          const left = ROSTER.filter((unit) => unit.side === id && !placed.has(unit.id) && !lost.has(unit.id)).length
           return (
             <button
               key={id}
@@ -324,7 +385,7 @@ export function UnitTray({
               className={`unit-tray__faction unit-tray__faction--${id}${side === id ? ' is-active' : ''}`}
               onClick={() => setSide(id)}
             >
-              <span className="unit-tray__faction-name">{SIDE_LABELS[id]}</span>
+              <span className="unit-tray__faction-name">{sideLabelI18n(id)}</span>
               <span className="unit-tray__faction-count">
                 {left}/{total}
               </span>
@@ -333,7 +394,7 @@ export function UnitTray({
         })}
       </div>
 
-      {armedWhere ? (
+      {armed ? (
         <div className="unit-tray__toolbar">
           <img
             className="unit-tray__toolbar-art"
@@ -341,24 +402,57 @@ export function UnitTray({
             alt=""
             draggable={false}
           />
-          <span className="unit-tray__toolbar-label">
-            {armed?.badge} {armed?.name}
-            {armedStep === 1 ? ', reduced' : ''} · {armedWhere.q},{armedWhere.r}
+          <span className="unit-tray__toolbar-copy">
+            <span className="unit-tray__toolbar-label">
+              {armed.badge} {armed.name}
+              {armedStep === 1 ? t('tray.reduced') : ''}
+              {armedWhere ? ` · ${armedWhere.q},${armedWhere.r}` : t('tray.readyPlace')}
+            </span>
+            {armedAbility ? (
+              <span className="unit-tray__ability-detail">
+                <strong>
+                  <b>{armedAbility.badge}</b>
+                  {armedAbility.name}
+                </strong>
+                <span>{armedAbility.effect}</span>
+                <span><em>{t('char.when')}</em> {armedAbility.condition}</span>
+                <span><em>{t('tray.cost')}</em> {armedAbility.cost} · {t('tray.rulesPp', { pages: armedAbility.pages })}</span>
+              </span>
+            ) : null}
+            {armedCharacterEffects.map((effect) => (
+              <span key={effect.characterId} className="unit-tray__ability-detail unit-tray__ability-detail--character">
+                <strong>
+                  <b>{effect.active === true ? '★' : '☆'} {effect.badge}</b>
+                  {effect.name}
+                </strong>
+                <span>{characterBonusI18n(effect.characterId)}</span>
+                <span><em>{t('char.when')}</em> {characterConditionI18n(effect.characterId)}</span>
+                <span>
+                  {effect.active === true
+                    ? t('char.activeNow')
+                    : effect.active === false
+                      ? t('char.activeNo')
+                      : t('char.activeLater')}
+                  {' · '}{t('char.rulesPages')}
+                </span>
+              </span>
+            ))}
           </span>
-          <button
-            type="button"
-            className="unit-tray__toolbar-remove"
-            title="Remove from map"
-            aria-label={`Remove ${armed?.badge ?? 'counter'} from map`}
-            onClick={() => armedId && onRemove(armedId)}
-          >
-            <CloseGlyph size={11} />
-          </button>
+          {armedWhere ? (
+            <button
+              type="button"
+              className="unit-tray__toolbar-remove"
+              title={t('tray.removeMap')}
+              aria-label={t('tray.removeAria', { badge: armed.badge })}
+              onClick={() => armedId && onRemove(armedId)}
+            >
+              <CloseGlyph size={11} />
+            </button>
+          ) : null}
         </div>
       ) : (
         <p className="nav-menu__hint">
-          Drag onto a hex to place. Click a counter on the map to select it, then × to take it off. ↺ flips the
-          face.
+          {t('tray.hint')}
         </p>
       )}
 
@@ -376,9 +470,11 @@ export function UnitTray({
                     <CounterCard
                       key={unit.id}
                       unitId={unit.id}
+                      map={map}
                       name={`${unit.badge} ${unit.name}`}
                       step={step}
                       selected={unit.id === armedId}
+                      eliminated={lost.has(unit.id)}
                       viewScale={viewScale}
                       onArm={(id, nextStep) => {
                         setSide(unit.side)

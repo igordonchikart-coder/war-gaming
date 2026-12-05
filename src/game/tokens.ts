@@ -43,7 +43,7 @@ export const TOKEN_DEFS: readonly TokenDef[] = [
     title: 'Ju 87 Stuka',
     src: '/marks/plane.png',
     anchor: 'hex',
-    note: 'Request → next turn strike. Max 3. Flak 155 blocks.',
+    note: 'Loyalist strategic request (p.33) · not an Attack marker. City / bridge / pontoon → strike next day → Destroy the day after. Max 3. Flak ZOC blocks / cancels.',
   },
   {
     id: 'repair',
@@ -57,7 +57,7 @@ export const TOKEN_DEFS: readonly TokenDef[] = [
     title: 'Attack',
     src: '/marks/arrow-red.png',
     anchor: 'hex',
-    note: 'Declare after movement. Resolve when the side finishes moving.',
+    note: 'Declare after movement. Resolve rolls CRT (ratio), retreat, advance.',
   },
   {
     id: 'destroy',
@@ -71,14 +71,21 @@ export const TOKEN_DEFS: readonly TokenDef[] = [
     title: 'Field hospital',
     src: '/marks/medic.png',
     anchor: 'unit',
-    note: 'Red Cross. Two full days without move/attack, then flip to full.',
+    note: 'Red Cross. One full day without move/attack, then flip to full.',
   },
   {
     id: 'pontoon',
     title: 'Pontoon',
     src: '/marks/bridge.png',
     anchor: 'hex',
-    note: 'Pontoon crossing. Fog forbids building.',
+    note: 'p.37 · pioneer + engineering gear · river section · 1 day → pontoon on the edge. Fog / enemy ZOC forbid.',
+  },
+  {
+    id: 'recon',
+    title: 'Stealth move',
+    src: '/equipment/recon-grey.webp',
+    anchor: 'unit',
+    note: 'Spend recon equipment to ignore enemy ZOC for this day. Luchs may block it.',
   },
 ]
 
