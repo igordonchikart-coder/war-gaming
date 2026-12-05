@@ -62,6 +62,7 @@ import {
 } from '../model/types'
 import {
   CHIP_FRAME,
+  CHIP_FRAME_PANEL,
   CHIP_FRAME_REF,
   chipFrameBorderScale,
   chipFrameEdge,
@@ -653,13 +654,12 @@ function drawThickSprite(
     ctx.fill()
     ctx.restore()
 
-    // Clip + draw only the art. Do not flood-fill kraft under the sprite:
-    // many counters have intentional transparency (Fenrir black plates, cut
-    // corners); a full-rect panel showed through as empty parchment cards.
     ctx.save()
     ctx.beginPath()
     ctx.roundRect(left, top, w, h, rad)
     ctx.clip()
+    ctx.fillStyle = CHIP_FRAME_PANEL
+    ctx.fill()
     ctx.drawImage(sprite, left, top, w, h)
     ctx.restore()
     drawSoftFrame(ctx, left, top, w, h, tone, tint, borderBoost)
