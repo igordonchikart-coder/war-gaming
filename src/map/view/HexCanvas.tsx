@@ -17,7 +17,6 @@ import {
   t,
 } from '../../i18n'
 import {
-  SIDE_COLORS,
   SIDE_FRAME,
   SIDE_FRAME_SELECTED,
   SIDE_HEX_OUTLINE,
