@@ -4745,13 +4745,42 @@ function normalizeCityCenterHexes(map: MapData): MapData {
   return { ...next, cityCenters }
 }
 
-/** Keep current play state, but restore authoritative visual target centers in older saves. */
+/**
+ * Keep current play state, but always re-apply the shipped city/bridge marks and
+ * any missing river/bridge sides. Production saves often dropped bridgeCenters.
+ */
 function restoreMissingTargetCenters(map: MapData): MapData {
   const shipped = bundledDefaultMap()
+  const sideKey = (side: { q1: number; r1: number; q2: number; r2: number }) => {
+    const a = `${side.q1},${side.r1}`
+    const b = `${side.q2},${side.r2}`
+    return a < b ? `${a}|${b}` : `${b}|${a}`
+  }
+  const sidesByKey = new Map((map.sides ?? []).map((side) => [sideKey(side), { ...side }]))
+  for (const side of shipped.sides ?? []) {
+    const key = sideKey(side)
+    const current = sidesByKey.get(key)
+    if (!current) {
+      sidesByKey.set(key, { ...side })
+      continue
+    }
+    sidesByKey.set(key, {
+      ...current,
+      river: current.river || side.river,
+      bridge: current.bridge || side.bridge,
+    })
+  }
+  const sides = [...sidesByKey.values()]
   return normalizeCityCenterHexes({
     ...map,
-    cityCenters: map.cityCenters?.length ? map.cityCenters : shipped.cityCenters,
-    bridgeCenters: map.bridgeCenters?.length ? map.bridgeCenters : shipped.bridgeCenters,
+    tiles: map.tiles?.length === shipped.tiles.length ? map.tiles.map((tile, i) => {
+      // Prefer shipped town hexes so city marks always have a valid service hex.
+      return shipped.tiles[i] === 'town' ? 'town' : tile
+    }) : map.tiles,
+    ...(sides.length ? { sides } : {}),
+    // Marks are board calibration, not play state — always use the shipped set.
+    cityCenters: shipped.cityCenters,
+    bridgeCenters: shipped.bridgeCenters,
   })
 }
 
