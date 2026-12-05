@@ -71,7 +71,6 @@ import {
 import {
   applyMarkFont,
   counterFontCss,
-  drawCounterOpDigit,
   drawCounterStats,
   ensureCounterArt,
   ensureCounterFont,
@@ -1012,18 +1011,6 @@ function absorbOpSeen(map: MapData) {
   for (const id of [...opSeenRef.keys()]) {
     if (!live.has(id)) opSeenRef.delete(id)
   }
-}
-
-/** Cover the printed bottom-left OP circle with live remaining (0 when spent). */
-function drawOpBadge(
-  ctx: CanvasRenderingContext2D,
-  left: number,
-  top: number,
-  w: number,
-  h: number,
-  remaining: number,
-) {
-  drawCounterOpDigit(ctx, left, top, w, h, remaining)
 }
 
 function drawCounterSprite(
