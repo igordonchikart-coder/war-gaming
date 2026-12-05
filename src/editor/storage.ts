@@ -1,6 +1,7 @@
 /**
  * Bump when shipped underlay / calibration changes so stale localStorage
  * cannot override a fresh board.
+ * v34: force full shipped rivers/bridges + city/bridge center marks.
  * v33: unique city-center hexes + shipped town/bridge marks in defaultBoard.
  * v32: hand-verified rivers/bridges promoted to defaultBoard.json.
  * v31: promote the user-verified localhost calibration to the shipped default.
@@ -12,9 +13,9 @@
  * v25: dense TPS warpMesh on map.webp (5120×2976).
  * v24: single map.webp (5120×2976 lossless), empty fitWidth calib — user recalibrates.
  */
-export const STORAGE_KEY = 'war-gaming-map-v33'
+export const STORAGE_KEY = 'war-gaming-map-v34'
 /** Separate key for last calibration snapshot (mirrors mapAlign in the map JSON). */
-export const ALIGN_STORAGE_KEY = 'war-gaming-map-align-v33'
+export const ALIGN_STORAGE_KEY = 'war-gaming-map-align-v34'
 /** Play save slot (units, date, weather, board). Bump when fields change incompatibly. */
 export const GAME_SAVE_KEY = 'war-gaming-game-v2'
 export const LEGACY_GAME_SAVE_KEYS = ['war-gaming-game-v1'] as const
@@ -82,8 +83,10 @@ export const LEGACY_ALIGN_KEYS = [
   'war-gaming-map-align-v2',
   'war-gaming-map-align-v1',
 ] as const
-/** Dropped without migrate — v32 lacked unique city centers / full shipped marks. */
+/** Dropped without migrate — older slots lacked full bridge/city marks. */
 const DISCARD_STORAGE_KEYS = [
+  'war-gaming-map-v33',
+  'war-gaming-map-align-v33',
   'war-gaming-map-v32',
   'war-gaming-map-align-v32',
 ] as const

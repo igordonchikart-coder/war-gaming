@@ -115,8 +115,8 @@
     "road",
     "road",
     "road",
-    "field",
-    "field",
+    "town",
+    "road",
     "road",
     "road",
     "forest",
@@ -145,7 +145,7 @@
     "forest",
     "field",
     "forest",
-    "field",
+    "forest",
     "field",
     "forest",
     "road",
@@ -2594,14 +2594,6 @@
       "bridge": false
     }
   ],
-  "units": [
-    {
-      "id": "gd-tiger",
-      "q": 11,
-      "r": 3,
-      "step": 0
-    }
-  ],
   "mapAlign": {
     "scaleX": 0.18673317144741192,
     "scaleY": 0.18673317144741192,
@@ -2610,8 +2602,8 @@
     "shearX": 0,
     "shearY": 0,
     "fitWidth": false,
-    "viewZoom": 4,
-    "viewportFit": "free",
+    "viewZoom": 1.5045778229908444,
+    "viewportFit": "width",
     "layerMode": "map",
     "gridOpacity": 0.45
   },
@@ -2621,6 +2613,12 @@
       "r": 6,
       "x": 201.99280548095706,
       "y": 221.18464541940625
+    },
+    {
+      "q": 0,
+      "r": 4,
+      "x": 4.4995880126953125,
+      "y": 157.14712383534498
     },
     {
       "q": 1,
@@ -2753,12 +2751,6 @@
       "r": 8,
       "x": 36.01881408691406,
       "y": 326.12825988675996
-    },
-    {
-      "q": 1,
-      "r": 1,
-      "x": 5.013946533203125,
-      "y": 156.35357430318214
     }
   ],
   "bridgeCenters": [
