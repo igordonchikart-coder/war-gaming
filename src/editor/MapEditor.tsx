@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+} from 'react'
 import { applyChipFrameCss } from '../game/chipFrame'
 import {
   AUTO_CALIB_IMAGE_HEIGHT,
@@ -7,6 +14,7 @@ import {
   alignForNaturalWidth,
 } from '../map/underlay/autoCalibrate'
 import {
+  HEX_SIZE,
   bakeFitWidthOff,
   canvasLocalToImagePx,
   effectiveUnderlayScales,
@@ -25,12 +33,12 @@ import {
 } from '../map/underlay/pointBrush'
 import { buildVertexLayout, uniformAlignFromPins, type VertexPin } from '../map/underlay/vertexPins'
 import { hexPastSheet, visibleSheetHexSpan } from '../map/underlay/sheetSpan'
-import { oddqNeighbors } from '../hex/math'
 import {
   clampSize,
-  clearSpent,
+  boardOnlyMap,
   commitMove,
   createEmptyMap,
+  applyShippedBoardFixes,
   getTerrain,
   newGameMap,
   parseMap,
@@ -42,7 +50,6 @@ import {
   serializeMap,
   setCampaignDate,
   setTerrain,
-  setUnitStep,
   setWeatherRoll,
   sideBetween,
   toggleHexSide,
@@ -70,6 +77,7 @@ import {
   type HexSideKind,
   type MapData,
   type Terrain,
+  type TurnPhase,
   type ViewportFitMode,
 } from '../map/model/types'
 import {
@@ -77,8 +85,10 @@ import {
   GAME_SAVE_KEY,
   STORAGE_KEY,
   migrateAndClearLegacyStorage,
+  readGameSaveFromStorage,
 } from './storage'
 import bundledDefaultBoard from '../map/defaultBoard.json'
+import { axialToPixel, oddqNeighbors } from '../hex/math'
 import {
   campaignDateOf,
   formatCampaignDate,
@@ -90,16 +100,31 @@ import {
   type DieFace,
 } from '../game/calendar'
 import {
-  WEATHER_LABELS,
+  weatherLabel,
+  blockedHexHint,
   explainHex,
   moverLine,
   pathHexes,
   pathSteps,
+  pathUsedOrganizedWithdrawal,
   planMove,
+  planMoveTrail,
+  recordPontoonUse,
+  resolveRiskyWithdrawal,
+  unitRemaining,
 } from '../game/move'
+import {
+  LanguageToggle,
+  characterBonusI18n,
+  characterConditionI18n,
+  phaseLabelI18n,
+  unitAbilityI18n,
+  useT,
+} from '../i18n'
 import {
   getUnitStatOverrides,
   replaceUnitStatOverrides,
+  SIDE_COLORS,
   unitById,
 } from '../game/roster'
 import {
@@ -109,26 +134,42 @@ import {
   type AdminGameSnapshot,
 } from '../game/adminBridge'
 import type { Weather } from '../game/tables'
-import { bonusAttackAp, bonusDefenseAp, type CharacterId } from '../game/characters'
+import { characterById, characterUnitEffects, type CharacterId } from '../game/characters'
+import { interceptStukaAfterMove, pendingAttacks, resolveMineEntry } from '../game/procedures'
 import {
-  advanceTokenDay,
-  applyCombatStep,
-  clearAttackTokens,
-  pendingAttacks,
-} from '../game/procedures'
-import { equipmentById } from '../game/equipment'
-import { gearOnUnit, placeOrToggleGear } from '../game/equipmentOps'
-import { placeOrToggleToken, tokensOnUnit } from '../game/tokenOps'
+  cancelAllAttacks,
+  canStartDeclaredCombat,
+  explainAttackAim,
+  hasDeclarableAttacks,
+  resolveReconWarnings,
+  shouldSkipDeclaredCombat,
+  unitAp,
+} from '../game/combat'
+import {
+  mapBeforeRetreats,
+  retreatStepsAfterResolve,
+} from '../game/combatFx'
+import { assignGearToSlot, removeGearById } from '../game/equipmentOps'
+import { tokenArmInfo } from '../game/tokenAvailability'
+import { explainArmedTokenHex, placeOrToggleToken } from '../game/tokenOps'
 import { tokenDef, type TokenKind } from '../game/tokens'
+import {
+  activeSideOf,
+  endSideTurn,
+  ensureActiveSide,
+  setTurnPhase,
+  sideLabel,
+  sidesOnMap,
+  turnPhaseOf,
+} from '../game/turn'
 import { CalendarSheet } from './CalendarSheet'
-import { CharactersSheet } from './CharactersSheet'
-import { CountersSheet } from './CountersSheet'
+import { CombatSheet } from './CombatSheet'
+import { RiskySheet } from './RiskySheet'
 import { CrtSheet } from './CrtSheet'
 import { DivisionsSheet } from './DivisionsSheet'
-import { EquipmentSheet } from './EquipmentSheet'
 import { FloatingAid } from './FloatingAid'
 import { RulesSheet } from './RulesSheet'
-import { TokensSheet } from './TokensSheet'
+import { TokenTray } from './TokenTray'
 import { WeatherSheet } from './WeatherSheet'
 import { TerrainArt, TerrainGlyph } from './sheetIcons'
 import {
@@ -138,6 +179,8 @@ import {
   type CalibPhase,
   type CalibSessionMarkers,
   type CanvasTool,
+  type CasualtyAnim,
+  type CombatMapOverlay,
   type MoveAnim,
   type PointBrushOverlay,
 } from '../map/view/HexCanvas'
@@ -154,6 +197,10 @@ const LAYER_OPTIONS: { id: MapLayerMode; label: string; title: string }[] = [
   { id: 'map', label: 'Map', title: 'Underlay only — no terrain, rivers or bridges' },
   { id: 'grid', label: 'Grid', title: 'JSON marks only — no underlay art' },
 ]
+
+function turnPhaseLabel(phase: TurnPhase): string {
+  return phaseLabelI18n(phase)
+}
 
 /** Temporary: freeze splash at 100% + nudge pad. Set false when done; paste values into App.css `.boot-screen__loader`. */
 const BOOT_LOADER_TUNE = false
@@ -286,6 +333,7 @@ function loadAlignFromStorage(): MapAlignPersist | undefined {
 }
 
 export function MapEditor() {
+  const t = useT()
   const initial = loadInitialDocument()
   const [map, setMap] = useState<MapData>(() => initial.map)
   const [brush, setBrush] = useState<Terrain>('field')
@@ -305,36 +353,45 @@ export function MapEditor() {
   const [showWeather, setShowWeather] = useState(false)
   const [calendarFocusWeather, setCalendarFocusWeather] = useState(false)
   const [showCrt, setShowCrt] = useState(false)
-  const [showCounters, setShowCounters] = useState(false)
+  const [showCombat, setShowCombat] = useState(false)
+  const [combatOverlay, setCombatOverlay] = useState<CombatMapOverlay | null>(null)
+  const combatMapHexPickRef = useRef<((q: number, r: number) => boolean) | null>(null)
+  const [riskyAttempt, setRiskyAttempt] = useState<{
+    unitId: string
+    q: number
+    r: number
+    cost: number
+  } | null>(null)
   const [showRules, setShowRules] = useState(false)
-  const [showTokens, setShowTokens] = useState(false)
-  const [showCharacters, setShowCharacters] = useState(false)
-  const [showEquipment, setShowEquipment] = useState(false)
+  const [, setShowTokens] = useState(false) // legacy floating sheet setter; tray is always on
   const [showDivisions, setShowDivisions] = useState(false)
   const [tokenKind, setTokenKind] = useState<TokenKind | null>(null)
-  const [equipId, setEquipId] = useState<string | null>(null)
-  /** Play board tool: move counters, place from tray, mark tokens, hang equipment. */
-  type PlayBoardMode = 'move' | 'place' | 'mark' | 'equip'
+  /** Hover over Tokens panel chip (incl. gray/locked) → same float card as map. */
+  const [tokenPanelHover, setTokenPanelHover] = useState<{
+    kind: TokenKind
+    tip: string
+    ok: boolean
+  } | null>(null)
+  /** Play board tool: move counters or place from division boards. */
+  type PlayBoardMode = 'move' | 'place'
   const [boardMode, setBoardMode] = useState<PlayBoardMode>('move')
   type AidId =
     | 'calendar'
     | 'weather'
     | 'crt'
-    | 'counters'
+    | 'combat'
+    | 'risky'
     | 'rules'
     | 'tokens'
-    | 'characters'
-    | 'equipment'
     | 'divisions'
   const [aidStack, setAidStack] = useState<AidId[]>([
     'calendar',
     'weather',
     'crt',
-    'counters',
+    'combat',
+    'risky',
     'rules',
     'tokens',
-    'characters',
-    'equipment',
     'divisions',
   ])
 
@@ -348,10 +405,45 @@ export function MapEditor() {
   const dieSpinRef = useRef<number | null>(null)
   const [moverId, setMoverId] = useState<string | null>(null)
   const [counterRevision, refreshRoster] = useState(0)
-  const [moveUndo, setMoveUndo] = useState<{ id: string; q: number; r: number; spent: number }[]>([])
+  const [moveUndo, setMoveUndo] = useState<
+    { id: string; q: number; r: number; spent: number; attacked: boolean }[]
+  >([])
+  /**
+   * Undo-turn stack: each entry is the board at the *start* of a side turn.
+   * After End turn, ↶ restores that side’s opening position (full turn rewind).
+   */
+  const [turnUndo, setTurnUndo] = useState<MapData[]>([])
+  const TURN_UNDO_MAX = 12
+  const cloneBoard = useCallback((board: MapData) => parseMap(serializeMap(board)), [])
+  /** Live snapshot of the current side’s turn-start board (updated when a side begins). */
+  const turnStartRef = useRef<MapData | null>(null)
+  const captureTurnStart = useCallback(
+    (board: MapData) => {
+      turnStartRef.current = cloneBoard(board)
+    },
+    [cloneBoard],
+  )
+  const pushTurnUndoFromStart = useCallback(() => {
+    const start = turnStartRef.current
+    if (!start) return
+    const snap = cloneBoard(start)
+    setTurnUndo((stack) => [...stack.slice(-(TURN_UNDO_MAX - 1)), snap])
+  }, [cloneBoard])
   const [moveAnim, setMoveAnim] = useState<MoveAnim | null>(null)
   const moveBusy = moveAnim != null
   const moveAnimNonceRef = useRef(0)
+  const [casualtyAnims, setCasualtyAnims] = useState<CasualtyAnim[] | null>(null)
+  /** Advance onto vacated hex — held until casualty + retreat FX finish. */
+  const pendingCombatAdvanceRef = useRef<{ id: string; q: number; r: number } | null>(null)
+  /** Final combat map + retreat marches still to play after loss FX. */
+  const pendingCombatResultRef = useRef<{
+    before: MapData
+    final: MapData
+    retreats: { id: string; step: 0 | 1; from: { q: number; r: number }; to: { q: number; r: number } }[]
+  } | null>(null)
+  /** After the last declared attack’s FX finish, pass play automatically. */
+  const pendingEndTurnAfterCombatRef = useRef(false)
+  const endPlayerTurnWithMapRef = useRef<(fromMap: MapData) => void>(() => {})
   const pendingMoveCommitRef = useRef<{
     id: string
     q: number
@@ -359,11 +451,23 @@ export function MapEditor() {
     spent: number
     line: string
     badge: string | undefined
+    mineHit: boolean
+    path: { q: number; r: number }[]
+    /** VI.16 organized withdrawal — regiment cannot attack today. */
+    attacked?: boolean
+    /** Combat retreat / advance — relocate without OP spend bookkeeping. */
+    kind?: 'move' | 'retreat' | 'advance'
   } | null>(null)
   const [hover, setHover] = useState<{ q: number; r: number } | null>(null)
+  /** Nearest free river edge while armed with pontoon. */
+  const [pontoonEdgeHover, setPontoonEdgeHover] = useState<{ q: number; r: number } | null>(null)
+  const [moveTrail, setMoveTrail] = useState<{ q: number; r: number }[]>([])
+  const [moveTrailActive, setMoveTrailActive] = useState(false)
+  const moveTrailRef = useRef<{ q: number; r: number }[]>([])
+  const moveTrailActiveRef = useRef(false)
   const [widthInput, setWidthInput] = useState(String(initial.map.width))
   const [heightInput, setHeightInput] = useState(String(initial.map.height))
-  const [status, setStatus] = useState('Play. Select a counter')
+  const [status, setStatus] = useState(() => t('status.selectCounter'))
   const [sheetReady, setSheetReady] = useState(false)
   const bootTargetRef = useRef(0)
   const bootShownRef = useRef(0)
@@ -663,7 +767,7 @@ export function MapEditor() {
     const unsubscribe = subscribeAdminBridge({
       onHydrate(snapshot) {
         try {
-          const parsed = parseMap(JSON.stringify(snapshot.map))
+          const parsed = restoreMissingTargetCenters(parseMap(JSON.stringify(snapshot.map)))
           replaceUnitStatOverrides(snapshot.unitStats)
           refreshRoster((revision) => revision + 1)
           clearPlaySelection()
@@ -738,6 +842,16 @@ export function MapEditor() {
 
   useEffect(() => () => clearMoveAnim(), [clearMoveAnim])
 
+  /** Last battle FX done → pass the turn (uses the committed post-combat map). */
+  const finishCombatPresentation = useCallback(() => {
+    if (!pendingEndTurnAfterCombatRef.current) return
+    pendingEndTurnAfterCombatRef.current = false
+    setMap((prev) => {
+      queueMicrotask(() => endPlayerTurnWithMapRef.current(prev))
+      return prev
+    })
+  }, [])
+
   const finishMoveAnim = useCallback(() => {
     const pending = pendingMoveCommitRef.current
     pendingMoveCommitRef.current = null
@@ -746,10 +860,199 @@ export function MapEditor() {
       return
     }
     // Commit first so the destination cell is occupied before the march overlay drops.
-    setMap((prev) => commitMove(prev, pending.id, pending.q, pending.r, pending.spent))
+    if (pending.kind === 'retreat') {
+      setMap((prev) => ({
+        ...prev,
+        units: (prev.units ?? []).map((unit) =>
+          unit.id === pending.id ? { ...unit, q: pending.q, r: pending.r } : unit,
+        ),
+      }))
+      setMoveAnim(null)
+      queueMicrotask(() => playNextCombatRetreatRef.current())
+      return
+    }
+    if (pending.kind === 'advance') {
+      setMap((prev) => {
+        const unit = placedUnit(prev, pending.id)
+        const next = !unit
+          ? prev
+          : {
+              ...prev,
+              units: (prev.units ?? []).map((row) =>
+                row.id === pending.id ? { ...row, q: pending.q, r: pending.r } : row,
+              ),
+            }
+        if (pendingEndTurnAfterCombatRef.current) {
+          pendingEndTurnAfterCombatRef.current = false
+          queueMicrotask(() => endPlayerTurnWithMapRef.current(next))
+        }
+        return next
+      })
+      setMoveAnim(null)
+      setStatus(pending.badge ? `${pending.badge}: ${pending.line}` : pending.line)
+      return
+    }
+    let flakNote = ''
+    setMap((prev) => {
+      const moved = recordPontoonUse(
+        commitMove(
+          prev,
+          pending.id,
+          pending.q,
+          pending.r,
+          pending.spent,
+          pending.attacked ? { attacked: true } : undefined,
+        ),
+        pending.id,
+        pending.path,
+      )
+      const afterMine = pending.mineHit
+        ? resolveMineEntry(moved, pending.id, pending.q, pending.r).map
+        : moved
+      const intercepted = interceptStukaAfterMove(afterMine, pending.id)
+      if (intercepted.notes.length) flakNote = ` · ${intercepted.notes.join(' · ')}`
+      return intercepted.map
+    })
+    moveTrailRef.current = []
+    moveTrailActiveRef.current = false
+    setMoveTrail([])
+    setMoveTrailActive(false)
     setMoveAnim(null)
-    setStatus(pending.badge ? `${pending.badge}: ${pending.line}` : pending.line)
+    const base = pending.badge ? `${pending.badge}: ${pending.line}` : pending.line
+    setStatus(`${base}${flakNote}`)
   }, [])
+
+  const playNextCombatRetreatRef = useRef<() => void>(() => {})
+
+  /** After combat loss FX (or immediately): march the winner onto the vacated hex. */
+  const playCombatAdvance = useCallback(() => {
+    const advance = pendingCombatAdvanceRef.current
+    pendingCombatAdvanceRef.current = null
+    if (!advance) {
+      finishCombatPresentation()
+      return
+    }
+    setMap((prev) => {
+      const unit = placedUnit(prev, advance.id)
+      if (!unit) {
+        queueMicrotask(() => finishCombatPresentation())
+        return prev
+      }
+      if (unit.q === advance.q && unit.r === advance.r) {
+        queueMicrotask(() => finishCombatPresentation())
+        return prev
+      }
+      if (unitOnHex(prev, advance.q, advance.r)) {
+        queueMicrotask(() => finishCombatPresentation())
+        return prev
+      }
+      const path = [
+        { q: unit.q, r: unit.r },
+        { q: advance.q, r: advance.r },
+      ]
+      const step: 0 | 1 = unit.step === 1 ? 1 : 0
+      const def = unitById(unit.id)
+      moveAnimNonceRef.current += 1
+      const nonce = moveAnimNonceRef.current
+      pendingMoveCommitRef.current = {
+        id: unit.id,
+        q: advance.q,
+        r: advance.r,
+        spent: unit.spent ?? 0,
+        line: `advances to ${advance.q},${advance.r}`,
+        badge: def?.badge,
+        mineHit: false,
+        path,
+        kind: 'advance',
+      }
+      queueMicrotask(() => setMoveAnim({ id: unit.id, step, path, nonce }))
+      return prev
+    })
+  }, [finishCombatPresentation])
+
+  const playNextCombatRetreat = useCallback(() => {
+    const pending = pendingCombatResultRef.current
+    if (!pending) {
+      playCombatAdvance()
+      return
+    }
+    const next = pending.retreats.shift()
+    if (!next) {
+      const final = pending.final
+      pendingCombatResultRef.current = null
+      setMap(final)
+      queueMicrotask(() => playCombatAdvance())
+      return
+    }
+    const path = [next.from, next.to]
+    moveAnimNonceRef.current += 1
+    const nonce = moveAnimNonceRef.current
+    pendingMoveCommitRef.current = {
+      id: next.id,
+      q: next.to.q,
+      r: next.to.r,
+      spent: 0,
+      line: `retreats to ${next.to.q},${next.to.r}`,
+      badge: unitById(next.id)?.badge,
+      mineHit: false,
+      path,
+      kind: 'retreat',
+    }
+    setMoveAnim({ id: next.id, step: next.step, path, nonce })
+  }, [playCombatAdvance])
+  playNextCombatRetreatRef.current = playNextCombatRetreat
+
+  const finishCasualtyAnim = useCallback(() => {
+    // Brief hold on the last bleach / flip frame, then commit faces and start retreats.
+    window.setTimeout(() => {
+      const pending = pendingCombatResultRef.current
+      if (pending) {
+        setMap(mapBeforeRetreats(pending.before, pending.final))
+      }
+      setCasualtyAnims(null)
+      playNextCombatRetreat()
+    }, 220)
+  }, [playNextCombatRetreat])
+
+  const beginCombatPresentation = useCallback(
+    (payload: {
+      before: MapData
+      after: MapData
+      hits: CasualtyAnim[]
+      notes: string[]
+      advance: { id: string; q: number; r: number } | null
+      endTurn?: boolean
+    }) => {
+      const retreats = retreatStepsAfterResolve(payload.before, payload.after)
+      pendingCombatAdvanceRef.current = payload.advance
+      pendingCombatResultRef.current = {
+        before: payload.before,
+        final: payload.after,
+        retreats: [...retreats],
+      }
+      pendingEndTurnAfterCombatRef.current = !!payload.endTurn
+      const hitLine = payload.hits
+        .map((h) => {
+          const badge = unitById(h.id)?.badge ?? h.id
+          return h.kind === 'eliminate' ? `${badge} destroyed` : `${badge} reduced`
+        })
+        .join(' · ')
+      setStatus(
+        hitLine
+          ? `Combat · ${hitLine}${payload.notes.length ? ` · ${payload.notes.join(' · ')}` : ''}`
+          : `Combat · ${payload.notes.join(' · ')}`,
+      )
+      if (payload.hits.length) {
+        // Keep the pre-hit board in React state — HexCanvas hides chips via casualtyLive
+        // and plays bleach/flip on a frozen still (avoids a second full map commit).
+        setCasualtyAnims(payload.hits)
+        return
+      }
+      setMap(mapBeforeRetreats(payload.before, payload.after))
+      playNextCombatRetreat()
+    },
+    [playNextCombatRetreat],
+  )
 
   /** Off-sheet edge hexes are not playable — no reach marks or OP costs. */
   const moveCanEnter = useMemo(() => {
@@ -767,13 +1070,11 @@ export function MapEditor() {
     (id: string, fromMap: MapData = map) => {
       const onMap = placedUnit(fromMap, id)
       setBoardMode('move')
-      setShowCounters(false)
       setUnitId(null)
       setTokenKind(null)
-      setEquipId(null)
       if (!onMap) {
         setMoverId(null)
-        setStatus('Move. Select a counter on the map')
+        setStatus(t('status.moveSelect'))
         return
       }
       setMoverId(id)
@@ -792,16 +1093,73 @@ export function MapEditor() {
       if (moveBusy) return
       // Play: Counters arming places/removes; otherwise select/move a piece.
       if (moveMode) {
-        if (tokenKind) {
-          const result = placeOrToggleToken(map, tokenKind, q, r)
-          setMap(result.map)
-          setStatus(result.message)
+        const phase = turnPhaseOf(map)
+        if (phase === 'combat') {
+          if (combatMapHexPickRef.current?.(q, r)) return
+          const left = pendingAttacks(map).length
+          if (left) {
+            setShowCombat(true)
+            raiseAid('combat')
+            setStatus(
+              `Combat phase · resolve ${left} declared attack${left === 1 ? '' : 's'} before ending the turn`,
+            )
+          } else {
+            setStatus('All attacks resolved · End turn to pass play')
+          }
           return
         }
-        if (equipId) {
-          const result = placeOrToggleGear(map, equipId, q, r)
+        if (
+          phase === 'declaration' &&
+          tokenKind &&
+          tokenKind !== 'attack' &&
+          tokenKind !== 'stuka'
+        ) {
+          setTokenKind('attack')
+          setStatus('After movement only Attack or Stuka may be placed')
+          return
+        }
+        if (tokenKind) {
+          if (tokenKind === 'attack') {
+            const occupant = unitOnHex(map, q, r)
+            const phasing = activeSideOf(map)
+            const occSide = occupant ? unitById(occupant.id)?.side : null
+            // Pick the attacking chip first — ghost arrow aims from this unit.
+            if (occupant && occSide === phasing) {
+              setMoverId(occupant.id)
+              const def = unitById(occupant.id)
+              setStatus(
+                def
+                  ? t('status.attackArmed', { badge: def.badge })
+                  : t('status.attackArm'),
+              )
+              return
+            }
+          }
+          const result = placeOrToggleToken(
+            map,
+            tokenKind,
+            q,
+            r,
+            true,
+            tokenKind === 'pontoon' || tokenKind === 'stuka' || tokenKind === 'mines' ? pontoonEdgeHover : null,
+            tokenKind === 'attack' ? moverId : null,
+          )
           setMap(result.map)
           setStatus(result.message)
+          // Illegal attacks never place — tip is on the gray arrow. Do not open combat here.
+          if (tokenKind === 'attack') {
+            setTokenKind('attack')
+            setBoardMode('move')
+            setShowTokens(false)
+          }
+          return
+        }
+        if (phase === 'declaration') {
+          setTokenKind('attack')
+          setBoardMode('move')
+          setStatus(
+            t('status.declareAttacks'),
+          )
           return
         }
         // New-turn / calendar die still spinning — weather (and thus costs) is not final yet.
@@ -819,20 +1177,15 @@ export function MapEditor() {
           const def = unitById(unitId)
           const occupant = unitOnHex(map, q, r)
           if (occupant && occupant.id !== unitId) {
-            // Counters open: switch arm to the clicked piece so × can remove it.
-            if (showCounters) {
-              setMoverId(null)
-              setUnitId(occupant.id)
-              setArmedStep(occupant.step === 1 ? 1 : 0)
-              const other = unitById(occupant.id)
+            const other = unitById(occupant.id)
+            const phasing = activeSideOf(map)
+            if (other && other.side !== phasing) {
+              setUnitId(null)
               setStatus(
-                other
-                  ? `${other.badge} ${other.name} at ${q},${r} · × in Counters to remove`
-                  : `${occupant.id} at ${q},${r}`,
+                `${sideLabel(phasing)} turn · cannot move ${sideLabel(other.side)} (End turn to pass)`,
               )
               return
             }
-            const other = unitById(occupant.id)
             setUnitId(null)
             setMoverId(occupant.id)
             const piece = placedUnit(map, occupant.id)
@@ -845,22 +1198,16 @@ export function MapEditor() {
             return
           }
           if (occupant?.id === unitId) {
-            // Keep selection; remove only via × in Counters.
             setArmedStep(occupant.step === 1 ? 1 : 0)
             setStatus(
               def
-                ? `${def.badge} ${def.name} at ${q},${r} · × in Counters to remove`
-                : `Selected · × in Counters to remove`,
+                ? `${def.badge} ${def.name} at ${q},${r} · remove it from its division board`
+                : 'Selected',
             )
             return
           }
-          // Already on the map: click does not relocate while Counters is open.
-          if (showCounters && placedUnit(map, unitId)) {
-            setStatus(
-              def
-                ? `${def.badge} selected · × to remove, or click Move then the counter`
-                : 'Selected · × to remove',
-            )
+          if (def?.perk === 'garrison' && !placedUnit(map, unitId) && getTerrain(map, q, r) !== 'town') {
+            setStatus(`${def.badge} ${def.name} is a garrison · place it on a city hex`)
             return
           }
           setMap((prev) => placeUnit(prev, unitId, q, r, armedStep))
@@ -876,52 +1223,48 @@ export function MapEditor() {
         if (boardMode === 'place') {
           const onHex = unitOnHex(map, q, r)
           if (onHex) {
-            /* Counters open: select for × remove (not Move). */
             setMoverId(null)
             setUnitId(onHex.id)
             setArmedStep(onHex.step === 1 ? 1 : 0)
-            setShowCounters(true)
+            setShowDivisions(true)
+            raiseAid('divisions')
             const picked = unitById(onHex.id)
             setStatus(
               picked
-                ? `${picked.badge} ${picked.name} at ${q},${r} · × to remove`
-                : `Selected · × to remove`,
+                ? `${picked.badge} ${picked.name} · manage it on its division board`
+                : 'Open its division board to manage it',
             )
             return
           }
-          setStatus('Place. Arm a counter from the tray, then click a hex')
-          return
-        }
-        if (boardMode === 'mark') {
-          setStatus('Mark. Pick a token in the Tokens panel')
-          return
-        }
-        if (boardMode === 'equip') {
-          setStatus('Equip. Pick a card in the Equipment panel')
+          setStatus(t('status.placePick'))
           return
         }
         const occupant = unitOnHex(map, q, r)
         if (occupant) {
-          // With Counters open, click selects the piece for remove (×), not a move.
-          if (showCounters) {
-            setMoverId(null)
-            setUnitId(occupant.id)
-            setArmedStep(occupant.step === 1 ? 1 : 0)
-            const def = unitById(occupant.id)
-            setStatus(
-              def
-                ? `${def.badge} ${def.name} at ${q},${r} · × in Counters to remove`
-                : `Selected · × in Counters to remove`,
-            )
-            return
-          }
           if (occupant.id === moverId) {
             setMoverId(null)
-            setStatus('Selection cleared')
+            moveTrailRef.current = []
+            moveTrailActiveRef.current = false
+            setMoveTrail([])
+            setMoveTrailActive(false)
+            setStatus(t('status.selectionCleared'))
+            return
+          }
+          const occSide = unitById(occupant.id)?.side
+          const phasing = activeSideOf(map)
+          if (occSide && occSide !== phasing) {
+            setStatus(
+              `${sideLabel(phasing)} turn · cannot move ${sideLabel(occSide)} (End turn to pass)`,
+            )
             return
           }
           const piece = placedUnit(map, occupant.id)
           setMoverId(occupant.id)
+          // Clicking/hovering the counter is the start of a freshly drawn route.
+          moveTrailRef.current = []
+          moveTrailActiveRef.current = true
+          setMoveTrail([])
+          setMoveTrailActive(true)
           if (piece) {
             const plan = planMove(map, piece, map.weather ?? 'sun', moveOpts)
             setStatus(moverLine(piece, plan))
@@ -940,19 +1283,100 @@ export function MapEditor() {
         const plan = planMove(map, mover, map.weather ?? 'sun', moveOpts)
         const dest = plan.reach.find((cell) => cell.q === q && cell.r === r)
         if (!dest) {
-          setStatus(explainHex(plan, q, r))
+          // Outside legal reach — clear selection (no “can't move here” nag).
+          setMoverId(null)
+          moveTrailRef.current = []
+          moveTrailActiveRef.current = false
+          setMoveTrail([])
+          setMoveTrailActive(false)
+          setStatus(t('status.selectionCleared'))
           return
         }
-        const spent = (mover.spent ?? 0) + dest.cost
-        const line = explainHex(plan, q, r)
-        const path = [{ q: mover.q, r: mover.r }, ...pathHexes(plan, q, r)]
+        // VI.17 — open the D6 panel; nothing is spent until the player resolves the die.
+        if (dest.kind === 'risky') {
+          setRiskyAttempt({ unitId: mover.id, q, r, cost: dest.cost })
+          raiseAid('risky')
+          const def = unitById(mover.id)
+          setStatus(
+            def
+              ? `${def.badge}: risky withdrawal to ${q},${r} · ${dest.cost} OP · roll D6`
+              : `Risky withdrawal · ${dest.cost} OP · roll D6`,
+          )
+          return
+        }
+        const trailEndsHere = moveTrailActive && moveTrail.length > 0 &&
+          moveTrail[moveTrail.length - 1]!.q === q && moveTrail[moveTrail.length - 1]!.r === r
+        // Illegal hand-drawn trail → cheapest auto path to the same hex (if legal).
+        const guidedRoute = trailEndsHere
+          ? planMoveTrail(map, mover, map.weather ?? 'sun', moveTrail, moveOpts)
+          : null
+        const steps = guidedRoute?.steps ?? pathSteps(plan, q, r)
+        if (trailEndsHere && !guidedRoute && steps.length === 0) {
+          setStatus('Drawn route is blocked or costs more OP; move the pointer back to shorten it')
+          return
+        }
+        if (trailEndsHere && !guidedRoute) {
+          moveTrailRef.current = []
+          moveTrailActiveRef.current = false
+          setMoveTrail([])
+          setMoveTrailActive(false)
+        }
+        const moverSide = unitById(mover.id)?.side
+        const mineStep = steps.find((step) =>
+          (map.tokens ?? []).some((tok) =>
+            tok.kind === 'mines' && tok.q === step.q && tok.r === step.r && (tok.ownerSide ?? 'loyal') !== moverSide,
+          ),
+        )
+        const targetQ = mineStep?.q ?? q
+        const targetR = mineStep?.r ?? r
+        const moveCost = mineStep?.totalCost ?? guidedRoute?.cost ?? dest.cost
+        const spent = (mover.spent ?? 0) + moveCost
+        const mineHit = !!mineStep
+        const guidedLine = guidedRoute
+          ? `Drawn route ${guidedRoute.path.length - 1} hex${guidedRoute.path.length === 2 ? '' : 'es'} = ${guidedRoute.cost}. ${Math.max(0, plan.remaining - guidedRoute.cost)} left`
+          : explainHex(plan, q, r)
+        const line = mineHit ? `${guidedLine} · mines: 1 damage` : guidedLine
+        const guidedStopIndex = guidedRoute
+          ? guidedRoute.path.findIndex((cell) => cell.q === targetQ && cell.r === targetR)
+          : -1
+        const path = guidedRoute && guidedStopIndex >= 0
+          ? guidedRoute.path.slice(0, guidedStopIndex + 1)
+          : [{ q: mover.q, r: mover.r }, ...pathHexes(plan, targetQ, targetR)]
+        const organized = pathUsedOrganizedWithdrawal(map, mover, path)
         const def = unitById(mover.id)
-        setMoveUndo((stack) =>
-          [...stack, { id: mover.id, q: mover.q, r: mover.r, spent: mover.spent ?? 0 }].slice(-40),
+        if (mineHit) setMoveUndo([])
+        else setMoveUndo((stack) =>
+          [...stack, {
+            id: mover.id,
+            q: mover.q,
+            r: mover.r,
+            spent: mover.spent ?? 0,
+            attacked: !!mover.attacked,
+          }].slice(-40),
         )
         if (path.length <= 1) {
-          setMap((prev) => commitMove(prev, mover.id, q, r, spent))
-          setStatus(def ? `${def.badge}: ${line}` : line)
+          let flakNote = ''
+          setMap((prev) => {
+            const moved = recordPontoonUse(
+              commitMove(
+                prev,
+                mover.id,
+                targetQ,
+                targetR,
+                spent,
+                organized ? { attacked: true } : undefined,
+              ),
+              mover.id,
+              path,
+            )
+            const afterMine = mineHit
+              ? resolveMineEntry(moved, mover.id, targetQ, targetR).map
+              : moved
+            const intercepted = interceptStukaAfterMove(afterMine, mover.id)
+            if (intercepted.notes.length) flakNote = ` · ${intercepted.notes.join(' · ')}`
+            return intercepted.map
+          })
+          setStatus(def ? `${def.badge}: ${line}${flakNote}` : `${line}${flakNote}`)
           return
         }
         const step: 0 | 1 = mover.step === 1 ? 1 : 0
@@ -960,23 +1384,28 @@ export function MapEditor() {
         moveAnimNonceRef.current += 1
         pendingMoveCommitRef.current = {
           id: mover.id,
-          q,
-          r,
+          q: targetQ,
+          r: targetR,
           spent,
           line,
           badge: def?.badge,
+          mineHit,
+          path,
+          attacked: organized,
         }
         setMoveAnim({ id: mover.id, step, path, nonce: moveAnimNonceRef.current })
         return
       }
       if (tokenKind) {
-        const result = placeOrToggleToken(map, tokenKind, q, r)
-        setMap(result.map)
-        setStatus(result.message)
-        return
-      }
-      if (equipId) {
-        const result = placeOrToggleGear(map, equipId, q, r)
+        const result = placeOrToggleToken(
+          map,
+          tokenKind,
+          q,
+          r,
+          false,
+          null,
+          tokenKind === 'attack' ? moverId : null,
+        )
         setMap(result.map)
         setStatus(result.message)
         return
@@ -993,9 +1422,7 @@ export function MapEditor() {
         }
         if (occupant?.id === unitId) {
           setMap((prev) => removeUnit(prev, unitId))
-          setShowCounters(true)
-          raiseAid('counters')
-          setStatus(def ? `${def.badge} returned to Counters` : `Returned to Counters`)
+          setStatus(def ? `${def.badge} returned to its division` : 'Returned to its division')
           return
         }
         setMap((prev) => placeUnit(prev, unitId, q, r, armedStep))
@@ -1024,12 +1451,13 @@ export function MapEditor() {
       moveBusy,
       moveMode,
       moveOpts,
+      moveTrail,
+      moveTrailActive,
       moverId,
       raiseAid,
-      showCounters,
       sideKind,
       tokenKind,
-      equipId,
+      pontoonEdgeHover,
       boardMode,
       unitId,
     ],
@@ -1038,6 +1466,10 @@ export function MapEditor() {
   const armUnit = useCallback(
     (id: string, step?: 0 | 1) => {
       const def = unitById(id)
+      if ((map.eliminated ?? []).includes(id)) {
+        setStatus(def ? `${def.badge} ${def.name}: permanently eliminated` : `${id}: permanently eliminated`)
+        return
+      }
       const onMap = placedUnit(map, id)
       setUnitId(id)
       setArmedStep(step ?? onMap?.step ?? 0)
@@ -1056,23 +1488,14 @@ export function MapEditor() {
     [map],
   )
 
-  const setArmedUnitStep = useCallback(
-    (id: string, step: 0 | 1) => {
-      setUnitId(id)
-      setArmedStep(step)
-      if (placedUnit(map, id)) {
-        setMap((prev) => setUnitStep(prev, id, step))
-      }
-      const def = unitById(id)
-      setStatus(def ? `${def.badge}: ${step === 0 ? 'full face' : 'reduced'}` : '')
-    },
-    [map],
-  )
-
   const dropUnitOnHex = useCallback(
     (id: string, q: number, r: number, step: 0 | 1) => {
       const def = unitById(id)
       if (!def) return
+      if ((map.eliminated ?? []).includes(id)) {
+        setStatus(`${def.badge} ${def.name}: permanently eliminated`)
+        return
+      }
       const occupant = unitOnHex(map, q, r)
       if (occupant && occupant.id !== id) {
         const other = unitById(occupant.id)
@@ -1084,7 +1507,17 @@ export function MapEditor() {
         return
       }
       const was = placedUnit(map, id)
-      setMap((prev) => placeUnit(prev, id, q, r, step))
+      if (def.perk === 'garrison' && !was && getTerrain(map, q, r) !== 'town') {
+        setStatus(`${def.badge} ${def.name} is a garrison · drop it on a city hex`)
+        return
+      }
+      const next = placeUnit(map, id, q, r, step)
+      const placed = placedUnit(next, id)
+      if (!placed || placed.q !== q || placed.r !== r) {
+        setStatus(`${def.badge} ${def.name} could not be placed at ${q},${r}`)
+        return
+      }
+      setMap(next)
       setUnitId(null)
       setMoverId(null)
       setStatus(
@@ -1104,11 +1537,18 @@ export function MapEditor() {
     setTerrainPicker(null)
     setOpenId(null)
     setTokenKind(null)
-    setEquipId(null)
     setBoardMode('move')
-    setTool((current) => (current === 'points' ? 'paint' : current))
-    setStatus('Move. Select a counter')
-  }, [setOpenId])
+    setTool((current) => (current === 'points' || current === 'cities' || current === 'bridges' ? 'paint' : current))
+    const initialRoll = map.weatherFace == null ? rollMonthDie(campaignDateOf(map).month) : null
+    setMap((prev) => {
+      const withWeather = initialRoll ? setWeatherRoll(prev, initialRoll.weather, initialRoll.face) : prev
+      const next = ensureActiveSide(withWeather)
+      captureTurnStart(next)
+      return next
+    })
+    const side = activeSideOf(map)
+    setStatus(`${sideLabel(side)} turn${initialRoll ? ` · ${weatherLabel(initialRoll.weather)} (D${initialRoll.face})` : ''} · move, then Attack on an enemy hex`)
+  }, [captureTurnStart, map, setOpenId])
 
   const enterEdit = useCallback(() => {
     clearMoveAnim()
@@ -1121,13 +1561,10 @@ export function MapEditor() {
     setShowCalendar(false)
     setShowWeather(false)
     setShowCrt(false)
-    setShowCounters(false)
+    setShowCombat(false)
     setShowRules(false)
-    setShowCharacters(false)
-    setShowEquipment(false)
     setShowDivisions(false)
     setTokenKind(null)
-    setEquipId(null)
     setStatus('Edit map')
   }, [clearMoveAnim, setOpenId])
 
@@ -1141,7 +1578,9 @@ export function MapEditor() {
       return
     }
     setMoveUndo((stack) => stack.slice(0, -1))
-    setMap((prev) => commitMove(prev, snap.id, snap.q, snap.r, snap.spent))
+    setMap((prev) =>
+      commitMove(prev, snap.id, snap.q, snap.r, snap.spent, { attacked: snap.attacked }),
+    )
     setMoverId(snap.id)
     setUnitId(null)
     setSideKind(null)
@@ -1183,112 +1622,268 @@ export function MapEditor() {
 
   useEffect(() => () => clearDieSpin(), [clearDieSpin])
 
-  const newMoveTurn = useCallback(() => {
-    if (dieBusy) return
-    const current = campaignDateOf(map)
-    const next = nextCampaignDate(current)
-    const landed = next ?? current
-    const rolled = rollMonthDie(landed.month)
-    let turnNotes: string[] = []
-    setMap((prev) => {
-      const cleared = clearSpent(prev)
-      const advanced = advanceTokenDay(cleared)
-      turnNotes = advanced.notes
-      return next ? setCampaignDate(advanced.map, next) : advanced.map
-    })
-    setMoveUndo([])
-    const noteSuffix = turnNotes.length ? ` · ${turnNotes.join(', ')}` : ''
-    setStatus(
-      next
-        ? `New turn. ${formatCampaignDate(landed)}. Rolling…${noteSuffix}`
-        : `30 November. Rolling… OP restored${noteSuffix}`,
-    )
-    runDieSpin(rolled, () => {
-      setMap((prev) => setWeatherRoll(prev, rolled.weather, rolled.face))
+  const endPlayerTurnWithMap = useCallback(
+    (fromMap: MapData) => {
+      if (dieBusy) return
+      const result = endSideTurn(fromMap)
+      if (result.kind === 'blocked') {
+        setStatus(result.message)
+        return
+      }
+      // Stack the board from the *start* of the turn that just ended.
+      pushTurnUndoFromStart()
+      setMoverId(null)
+      setMoveUndo([])
+      setShowCombat(false)
+      setCombatOverlay(null)
+      setTokenKind(null)
+      setBoardMode('move')
+      if (result.kind === 'side') {
+        setMap(result.map)
+        captureTurnStart(result.map)
+        setStatus(result.message)
+        return
+      }
+      // Full day finished → calendar + weather, then first side (already on result.map).
+      const current = campaignDateOf(result.map)
+      const next = nextCampaignDate(current)
+      const landed = next ?? current
+      const rolled = rollMonthDie(landed.month)
+      const noteSuffix = result.notes.length ? ` · ${result.notes.join(', ')}` : ''
+      const dated = next ? setCampaignDate(result.map, next) : result.map
+      setMap(dated)
       setStatus(
         next
-          ? `New turn. ${formatCampaignDate(landed)}. ${WEATHER_LABELS[rolled.weather]}, face ${rolled.face}. OP restored${noteSuffix}`
-          : `30 November. ${WEATHER_LABELS[rolled.weather]}, face ${rolled.face}. The calendar stops here. OP restored${noteSuffix}`,
+          ? `${result.message}. ${formatCampaignDate(landed)}. Rolling…${noteSuffix}`
+          : `30 November · ${result.message}. Rolling…${noteSuffix}`,
       )
-    })
-  }, [dieBusy, map, runDieSpin])
+      runDieSpin(rolled, () => {
+        setMap((prev) => {
+          const withWeather = setWeatherRoll(prev, rolled.weather, rolled.face)
+          captureTurnStart(withWeather)
+          return withWeather
+        })
+        setStatus(
+          next
+            ? `${result.message}. ${formatCampaignDate(landed)}. ${weatherLabel(rolled.weather)}, face ${rolled.face}${noteSuffix}`
+            : `30 November. ${weatherLabel(rolled.weather)}, face ${rolled.face}. Calendar stops · ${sideLabel(result.side)}${noteSuffix}`,
+        )
+      })
+    },
+    [captureTurnStart, dieBusy, pushTurnUndoFromStart, runDieSpin],
+  )
+  endPlayerTurnWithMapRef.current = endPlayerTurnWithMap
+
+  const endPlayerTurn = useCallback(() => {
+    endPlayerTurnWithMap(map)
+  }, [endPlayerTurnWithMap, map])
+
+  const undoTurn = useCallback(() => {
+    if (dieBusy || moveBusy || casualtyAnims) return
+    const snap = turnUndo[turnUndo.length - 1]
+    if (!snap) return
+    setTurnUndo((stack) => stack.slice(0, -1))
+    const restored = cloneBoard(snap)
+    setMap(restored)
+    captureTurnStart(restored)
+    setMoverId(null)
+    setMoveUndo([])
+    setMoveAnim(null)
+    pendingMoveCommitRef.current = null
+    setCasualtyAnims(null)
+    pendingCombatResultRef.current = null
+    pendingCombatAdvanceRef.current = null
+    pendingEndTurnAfterCombatRef.current = false
+    setShowCombat(false)
+    setCombatOverlay(null)
+    setTokenKind(null)
+    setUnitId(null)
+    setBoardMode('move')
+    setStatus(`Turn undone · ${sideLabel(activeSideOf(restored))} · ${turnPhaseLabel(turnPhaseOf(restored))}`)
+  }, [captureTurnStart, casualtyAnims, cloneBoard, dieBusy, moveBusy, turnUndo])
+
+  const finishMovement = useCallback(() => {
+    if (moveBusy || dieBusy) return
+    const afterMove = setTurnPhase(map, 'declaration')
+    setMoverId(null)
+    setMoveUndo([])
+    setUnitId(null)
+    setShowTokens(false)
+    // No adjacent fight possible → skip declaration and end this side.
+    if (!hasDeclarableAttacks(afterMove)) {
+      setTokenKind(null)
+      setBoardMode('move')
+      const result = endSideTurn(afterMove)
+      if (result.kind === 'blocked') {
+        setMap(afterMove)
+        setStatus(result.message)
+        return
+      }
+      pushTurnUndoFromStart()
+      setShowCombat(false)
+      setCombatOverlay(null)
+      if (result.kind === 'side') {
+        setMap(result.map)
+        captureTurnStart(result.map)
+        setStatus(`${result.message} · no attacks to declare`)
+        return
+      }
+      const current = campaignDateOf(result.map)
+      const next = nextCampaignDate(current)
+      const landed = next ?? current
+      const rolled = rollMonthDie(landed.month)
+      const noteSuffix = result.notes.length ? ` · ${result.notes.join(', ')}` : ''
+      const dated = next ? setCampaignDate(result.map, next) : result.map
+      setMap(dated)
+      setStatus(
+        next
+          ? `${result.message}. ${formatCampaignDate(landed)}. Rolling…${noteSuffix}`
+          : `30 November · ${result.message}. Rolling…${noteSuffix}`,
+      )
+      runDieSpin(rolled, () => {
+        setMap((prev) => {
+          const withWeather = setWeatherRoll(prev, rolled.weather, rolled.face)
+          captureTurnStart(withWeather)
+          return withWeather
+        })
+        setStatus(
+          next
+            ? `${result.message}. ${formatCampaignDate(landed)}. ${weatherLabel(rolled.weather)}, face ${rolled.face}${noteSuffix}`
+            : `30 November. ${weatherLabel(rolled.weather)}, face ${rolled.face}. Calendar stops · ${sideLabel(result.side)}${noteSuffix}`,
+        )
+      })
+      return
+    }
+    // Attacks possible — stay on the map (Move), click enemies; do not open Mark.
+    setMap(afterMove)
+    setTokenKind('attack')
+    setBoardMode('move')
+    setStatus(
+      t('status.declareAttacksSum'),
+    )
+  }, [captureTurnStart, dieBusy, map, moveBusy, pushTurnUndoFromStart, runDieSpin])
+
+  /** No legal fight left — drop Attack marks and pass play (no Esc needed). */
+  const skipDeclaredCombat = useCallback(() => {
+    const cleared = cancelAllAttacks(map)
+    setTokenKind(null)
+    setShowCombat(false)
+    setCombatOverlay(null)
+    setShowTokens(false)
+    endPlayerTurnWithMap(cleared)
+  }, [endPlayerTurnWithMap, map])
+
+  const startCombat = useCallback(() => {
+    const warning = resolveReconWarnings(map)
+    const workingMap = warning.map
+    const attacks = pendingAttacks(workingMap)
+    if (warning.notes.length) setMap(workingMap)
+    if (!attacks.length) {
+      if (warning.notes.length) {
+        setStatus(`${warning.notes.join(' · ')} · no attacks remain; end the turn`)
+        return
+      }
+      endPlayerTurn()
+      return
+    }
+    if (shouldSkipDeclaredCombat(workingMap)) {
+      skipDeclaredCombat()
+      return
+    }
+    if (!canStartDeclaredCombat(workingMap)) {
+      setShowCombat(true)
+      raiseAid('combat')
+      setStatus(
+        'Fix or remove illegal Attack marks (need unique attackers and at least 1:3) before starting combat',
+      )
+      return
+    }
+    setMap(setTurnPhase(workingMap, 'combat'))
+    setTokenKind(null)
+    setBoardMode('move')
+    setShowTokens(false)
+    setShowCombat(true)
+    raiseAid('combat')
+    setStatus(`Combat phase · resolve ${attacks.length} declared attack${attacks.length === 1 ? '' : 's'}`)
+  }, [endPlayerTurn, map, raiseAid, skipDeclaredCombat])
+
+  const advanceTurnPhase = useCallback(() => {
+    const phase = turnPhaseOf(map)
+    const attacks = pendingAttacks(map)
+    if (phase === 'movement') {
+      finishMovement()
+      return
+    }
+    if (phase === 'declaration') {
+      if (!attacks.length) {
+        endPlayerTurn()
+        return
+      }
+      // All marks have attackers but none are legal — End turn without Esc.
+      if (shouldSkipDeclaredCombat(map)) {
+        skipDeclaredCombat()
+        return
+      }
+      startCombat()
+      return
+    }
+    if (attacks.length) {
+      setShowCombat(true)
+      raiseAid('combat')
+      setStatus(`Combat phase · ${attacks.length} attack${attacks.length === 1 ? '' : 's'} still pending`)
+      return
+    }
+    endPlayerTurn()
+  }, [endPlayerTurn, finishMovement, map, raiseAid, skipDeclaredCombat, startCombat])
 
   const selectBoardMode = useCallback(
     (mode: PlayBoardMode) => {
+      const phase = turnPhaseOf(map)
+      if (phase === 'combat') {
+        const left = pendingAttacks(map).length
+        if (left) {
+          setShowCombat(true)
+          raiseAid('combat')
+          setStatus('Combat phase · movement and setup tools are locked')
+        } else {
+          setStatus('All attacks resolved · End turn to pass play')
+        }
+        return
+      }
+      if (phase === 'declaration' && mode !== 'move') {
+        setStatus(t('status.declarationClick'))
+        return
+      }
       setBoardMode(mode)
       setOpenId(null)
       if (mode === 'move') {
+        if (phase === 'declaration') {
+          setTokenKind('attack')
+          setUnitId(null)
+          setShowTokens(false)
+          setStatus(
+            t('status.declareAttacks'),
+          )
+          return
+        }
         setTokenKind(null)
-        setEquipId(null)
         setUnitId(null)
-        setShowCounters(false)
         setShowTokens(false)
-        setShowEquipment(false)
-        setStatus('Move. Select a counter on the map')
+        setStatus(t('status.moveSelect'))
         return
       }
       if (mode === 'place') {
         setTokenKind(null)
-        setEquipId(null)
         setMoverId(null)
         setShowTokens(false)
-        setShowEquipment(false)
-        setShowCounters(true)
-        raiseAid('counters')
-        setStatus('Place. Arm a counter, then click a hex')
+        setShowDivisions(true)
+        raiseAid('divisions')
+        setStatus(t('status.placePick'))
         return
       }
-      if (mode === 'mark') {
-        setEquipId(null)
-        setUnitId(null)
-        setMoverId(null)
-        setShowCounters(false)
-        setShowEquipment(false)
-        setShowTokens(true)
-        raiseAid('tokens')
-        setStatus('Mark. Pick a token, then click the map')
-        return
-      }
-      // equip
-      setTokenKind(null)
-      setUnitId(null)
-      setMoverId(null)
-      setShowCounters(false)
-      setShowTokens(false)
-      setShowEquipment(true)
-      raiseAid('equipment')
-      setStatus('Equip. Pick a card, then click a regiment')
     },
-    [raiseAid, setOpenId],
+    [map, raiseAid, setOpenId, t],
   )
-
-  const removeUnitFromMap = useCallback(
-    (id: string) => {
-      const onMap = placedUnit(map, id)
-      const def = unitById(id)
-      if (!onMap) return
-      setMap((prev) => removeUnit(prev, id))
-      if (unitId === id) setUnitId(null)
-      if (moverId === id) setMoverId(null)
-      setShowCounters(true)
-      raiseAid('counters')
-      setStatus(
-        def
-          ? `${def.badge} returned to Counters from ${onMap.q},${onMap.r}`
-          : `Returned to Counters from ${onMap.q},${onMap.r}`,
-      )
-    },
-    [map, moverId, raiseAid, unitId],
-  )
-
-  /** Leaving Counters: drop place/remove arming; reach only after clicking a counter. */
-  const closeCounters = useCallback(() => {
-    setShowCounters(false)
-    setUnitId(null)
-    setMoverId(null)
-    setBoardMode('move')
-    setStatus('Move. Select a counter on the map')
-  }, [])
 
   const onSideHover = useCallback((neighbor: { q: number; r: number } | null) => {
     setSideHover(neighbor)
@@ -1455,9 +2050,10 @@ export function MapEditor() {
     setUnitId(null)
     setMoverId(null)
     setMoveUndo([])
+    setTurnUndo([])
+    turnStartRef.current = null
     setArmedStep(0)
     setTokenKind(null)
-    setEquipId(null)
     setBoardMode('move')
   }
 
@@ -1472,7 +2068,11 @@ export function MapEditor() {
       return false
     }
     clearPlaySelection()
-    setMap((prev) => newGameMap(prev))
+    setMap((prev) => {
+      const next = newGameMap(prev)
+      captureTurnStart(next)
+      return next
+    })
     setAppMode('play')
     setShowStartMenu(false)
     setStatus('New game · place counters to begin')
@@ -1562,9 +2162,11 @@ export function MapEditor() {
   }
 
   function applyLoadedGame(parsed: MapData, label: string) {
+    const corrected = restoreMissingTargetCenters(applyShippedBoardFixes(parsed))
     clearPlaySelection()
-    setMap(parsed)
-    applyMapAlignToState(parsed.mapAlign ?? loadAlignFromStorage(), {
+    captureTurnStart(corrected)
+    setMap(corrected)
+    applyMapAlignToState(corrected.mapAlign ?? loadAlignFromStorage(), {
       setAlign,
       setViewScale,
       setLayerMode,
@@ -1574,7 +2176,7 @@ export function MapEditor() {
     setAppMode('play')
     setShowStartMenu(false)
     setStatus(
-      `Loaded game · ${label} · ${parsed.units?.length ?? 0} units · ${formatCampaignDate(campaignDateOf(parsed))}`,
+      `Loaded game · ${label} · ${corrected.units?.length ?? 0} units · ${formatCampaignDate(campaignDateOf(corrected))}`,
     )
   }
 
@@ -1661,6 +2263,34 @@ export function MapEditor() {
       setStatus('Loaded from localStorage (map + calibration)')
     } catch (err) {
       setStatus(err instanceof Error ? err.message : 'Could not load')
+    }
+  }
+
+  /**
+   * Export terrain + rivers/bridges (+ calibration) as the shipped default board.
+   * Save into the repo as `src/map/defaultBoard.json` so it is not lost.
+   */
+  async function handleSaveDefaultBoard() {
+    const doc = mapWithAlign(map, align, viewScale, layerMode, gridOpacity, viewportFit)
+    const board = boardOnlyMap(doc)
+    const json = serializeMap(board)
+    try {
+      const where = await saveJsonToChosenFile(
+        json,
+        'defaultBoard.json',
+        'München 1944 default board (JSON)',
+      )
+      if (!where) {
+        setStatus('Save cancelled')
+        return
+      }
+      const sides = board.sides?.length ?? 0
+      const bridges = board.sides?.filter((s) => s.bridge).length ?? 0
+      setStatus(
+        `Default board exported · ${sides} sides · ${bridges} bridges · ${where} · put/replace src/map/defaultBoard.json`,
+      )
+    } catch (err) {
+      setStatus(err instanceof Error ? err.message : 'Could not export default board')
     }
   }
 
@@ -1855,6 +2485,88 @@ export function MapEditor() {
     setBrushPoints([])
   }
 
+  /** Center marks are map calibration: persist them on the click that changes them. */
+  function commitMarkedMap(next: MapData) {
+    const normalized = normalizeCityCenterHexes(next)
+    mapRef.current = normalized
+    setMap(normalized)
+    const doc = mapWithAlign(normalized, alignRef.current, viewScale, layerMode, gridOpacity, viewportFit)
+    try {
+      localStorage.setItem(STORAGE_KEY, serializeMap(doc))
+      localStorage.setItem(ALIGN_STORAGE_KEY, JSON.stringify(doc.mapAlign))
+    } catch {
+      // The live edit still applies when browser storage is unavailable.
+    }
+    const snapshot: AdminGameSnapshot = {
+      version: 1,
+      map: doc,
+      unitStats: getUnitStatOverrides(),
+      savedAt: new Date().toISOString(),
+    }
+    adminSnapshotRef.current = snapshot
+    publishAdminSnapshot(snapshot)
+  }
+
+  function placeCityCenter(local: CalibPoint) {
+    const current = mapRef.current
+    const near = (current.cityCenters ?? []).find(
+      (point) => Math.hypot(point.x - local.x, point.y - local.y) <= 18,
+    )
+    if (near) {
+      const cityCenters = (current.cityCenters ?? []).filter((point) => point !== near)
+      commitMarkedMap({ ...current, cityCenters: cityCenters.length ? cityCenters : undefined })
+      setStatus('City center removed and saved')
+      return
+    }
+    const usedHexes = new Set((current.cityCenters ?? []).map((point) => `${point.q},${point.r}`))
+    let closest: { q: number; r: number; distance: number } | null = null
+    for (let r = 0; r < current.height; r += 1) {
+      for (let q = 0; q < current.width; q += 1) {
+        if (getTerrain(current, q, r) !== 'town') continue
+        if (usedHexes.has(`${q},${r}`)) continue
+        const point = axialToPixel(q, r, HEX_SIZE)
+        const distance = Math.hypot(point.x - local.x, point.y - local.y)
+        if (!closest || distance < closest.distance) closest = { q, r, distance }
+      }
+    }
+    if (!closest) return
+    commitMarkedMap({
+      ...current,
+      cityCenters: [...(current.cityCenters ?? []), { q: closest.q, r: closest.r, x: local.x, y: local.y }],
+    })
+    setStatus('City center saved immediately · it will remain after refresh')
+  }
+
+  function placeBridgeCenter(local: CalibPoint) {
+    const current = mapRef.current
+    const near = (current.bridgeCenters ?? []).find(
+      (point) => Math.hypot(point.x - local.x, point.y - local.y) <= 18,
+    )
+    if (near) {
+      const bridgeCenters = (current.bridgeCenters ?? []).filter((point) => point !== near)
+      commitMarkedMap({ ...current, bridgeCenters: bridgeCenters.length ? bridgeCenters : undefined })
+      setStatus('Bridge center removed and saved')
+      return
+    }
+    let closest: { q: number; r: number; q2: number; r2: number; distance: number } | null = null
+    for (const side of current.sides ?? []) {
+      if (!side.bridge) continue
+      const a = axialToPixel(side.q1, side.r1, HEX_SIZE)
+      const b = axialToPixel(side.q2, side.r2, HEX_SIZE)
+      const distance = Math.hypot((a.x + b.x) / 2 - local.x, (a.y + b.y) / 2 - local.y)
+      if (!closest || distance < closest.distance) {
+        closest = { q: side.q1, r: side.r1, q2: side.q2, r2: side.r2, distance }
+      }
+    }
+    if (!closest) return
+    const same = (point: { q: number; r: number; q2: number; r2: number }) =>
+      (point.q === closest!.q && point.r === closest!.r && point.q2 === closest!.q2 && point.r2 === closest!.r2) ||
+      (point.q === closest!.q2 && point.r === closest!.r2 && point.q2 === closest!.q && point.r2 === closest!.r)
+    const rest = (current.bridgeCenters ?? []).filter((point) => !same(point))
+    commitMarkedMap({ ...current, bridgeCenters: [...rest, { q: closest.q, r: closest.r, q2: closest.q2, r2: closest.r2, x: local.x, y: local.y }] })
+    setStatus('Bridge center saved immediately · it will remain after refresh')
+  }
+
   function seatPointBrush() {
     const img = mapImagesRef.current[0]
     if (!img || !(img.naturalWidth > 0)) {
@@ -1996,7 +2708,11 @@ export function MapEditor() {
   const weather = map.weather ?? 'sun'
   const campaignDate = campaignDateOf(map)
   const campaignOver = nextCampaignDate(campaignDate) == null
-  const mover = moveMode && boardMode === 'move' && moverId ? placedUnit(map, moverId) : null
+  const turnPhase = turnPhaseOf(map)
+  const attackCount = pendingAttacks(map).length
+  const declaredCombatReady = canStartDeclaredCombat(map)
+  const skipDeclared = shouldSkipDeclaredCombat(map)
+  const mover = moveMode && turnPhase === 'movement' && boardMode === 'move' && moverId ? placedUnit(map, moverId) : null
   const movePlan = useMemo(
     () => {
       // AP/OP definitions live outside map state; this revision invalidates the
@@ -2006,15 +2722,42 @@ export function MapEditor() {
     },
     [counterRevision, dieBusy, map, moveOpts, mover, weather],
   )
-  const movePath = useMemo(
-    () => (movePlan && hover ? pathSteps(movePlan, hover.q, hover.r) : []),
-    [movePlan, hover],
+  const guidedMoveRoute = useMemo(
+    () => movePlan && mover && hover && moveTrailActive && moveTrail.length > 0 &&
+      moveTrail[moveTrail.length - 1]!.q === hover.q && moveTrail[moveTrail.length - 1]!.r === hover.r
+      ? planMoveTrail(map, mover, weather, moveTrail, moveOpts)
+      : null,
+    [hover, map, moveOpts, movePlan, moveTrail, moveTrailActive, mover, weather],
   )
+  // Risky exits are single-click only — planMoveTrail always rejects them; keep auto path.
+  const autoMovePath = useMemo(
+    () => (movePlan && hover ? pathSteps(movePlan, hover.q, hover.r) : []),
+    [hover, movePlan],
+  )
+  const movePath = useMemo(() => {
+    if (guidedMoveRoute?.steps) return guidedMoveRoute.steps
+    // Bad hand-drawn trail on a still-legal hex → show the same auto route as a plain hover.
+    return autoMovePath
+  }, [autoMovePath, guidedMoveRoute])
   const moveOverlay = useMemo(() => {
     if (!movePlan) return null
     // Red ZOC outline only where this mover can actually spend OP to enter.
     const reachable = new Set(movePlan.reach.map((cell) => `${cell.q},${cell.r}`))
     const zones = movePlan.zones.filter((zone) => reachable.has(`${zone.q},${zone.r}`))
+    const blockedRaw =
+      hover && movePath.length === 0 ? blockedHexHint(movePlan, hover.q, hover.r) : null
+    // Friendly or enemy counter under the pointer: no rose wash / deny tip.
+    const hoverKey = hover ? `${hover.q},${hover.r}` : ''
+    const hoverOcc = hover ? unitOnHex(map, hover.q, hover.r) : null
+    const occupiedQuiet = !!(
+      hover &&
+      (hoverOcc || movePlan.byKey.get(hoverKey)?.transit)
+    )
+    const blocked = occupiedQuiet ? null : blockedRaw
+    const blockedAt =
+      blocked && hover && !(hover.q === movePlan.origin.q && hover.r === movePlan.origin.r)
+        ? { q: hover.q, r: hover.r }
+        : null
     return {
       zones,
       reach: movePlan.reach,
@@ -2022,12 +2765,237 @@ export function MapEditor() {
       remaining: movePlan.remaining,
       weather: movePlan.weather,
       stopped: movePlan.stopped,
+      blockedAt,
+      blocked,
     }
-  }, [movePlan, movePath])
-  const moveHint = movePlan && hover ? explainHex(movePlan, hover.q, hover.r) : null
-  const anySpent = map.units?.some((unit) => (unit.spent ?? 0) > 0) ?? false
+  }, [hover, map, movePath, movePlan])
+  const moveHint = guidedMoveRoute && movePlan
+    ? `Drawn route: ${guidedMoveRoute.cost} OP, ${Math.max(0, movePlan.remaining - guidedMoveRoute.cost)} left`
+    : movePlan && hover
+      ? (() => {
+          const occ = unitOnHex(map, hover.q, hover.r)
+          const occSide = occ ? unitById(occ.id)?.side : null
+          // Enemy hex — quiet (no “occupied / cannot move” status).
+          if (occ && occSide !== activeSideOf(map)) return null
+          const tip = explainHex(movePlan, hover.q, hover.r)
+          // Quiet outside the green reach — no “Out of reach” status noise.
+          return tip.startsWith('Out of reach') ? null : tip
+        })()
+      : null
 
-  // Play shortcuts: Esc clears selection; Backspace undoes last step; N new turn.
+  const tokenHint = useMemo(() => {
+    // Panel chip hover (including gray/locked) uses the same float card.
+    if (tokenPanelHover) {
+      const def = tokenDef(tokenPanelHover.kind)
+      if (!def) return null
+      return {
+        title: def.title,
+        src: def.src,
+        detail: tokenPanelHover.tip,
+        ok: tokenPanelHover.ok,
+      }
+    }
+    if (!hover) return null
+    const under = unitOnHex(map, hover.q, hover.r)
+    const underSide = under ? unitById(under.id)?.side : null
+    const phasing = activeSideOf(map)
+    const hoveringOwn = !!(under && underSide === phasing)
+    const ownUnitPick = (unit: NonNullable<typeof under>) => {
+      const def = unitById(unit.id)
+      const step: 0 | 1 = unit.step === 1 ? 1 : 0
+      const ability = unitAbilityI18n(def?.perk)
+      return {
+        id: unit.id,
+        step,
+        ap: unitAp(unit),
+        op: unitRemaining(unit, map),
+        badge: def?.badge ?? unit.id,
+        name: def?.name ?? unit.id,
+        formation: def?.formation ?? '',
+        bonuses: [
+          ...(ability ? [{
+            badge: ability.badge,
+            name: ability.name,
+            effect: ability.effect,
+            condition: ability.condition,
+            cost: ability.cost,
+            rules: t('route.rulesPp', { pages: ability.pages }),
+          }] : []),
+          ...characterUnitEffects(map, unit.id).map((effect) => ({
+            badge: `${effect.active === true ? '★' : '☆'} ${effect.badge}`,
+            name: effect.name,
+            effect: characterBonusI18n(effect.characterId),
+            condition: characterConditionI18n(effect.characterId),
+            cost: effect.active === true
+              ? t('route.charActive')
+              : effect.active === false
+                ? t('route.charInactive')
+                : t('route.charLater'),
+            rules: t('char.rulesPages'),
+          })),
+        ],
+      }
+    }
+
+    // Armed mark + hex under pointer (same as movement card).
+    if (tokenKind) {
+      const def = tokenDef(tokenKind)
+      if (!def) return null
+      if (tokenKind === 'attack') {
+        // Own chip: large face before arming / switching attacker.
+        if (hoveringOwn && under) {
+          return {
+            title: def.title,
+            src: def.src,
+            detail: 'Click to arm, then aim at an enemy',
+            ok: true,
+            unitPick: ownUnitPick(under),
+          }
+        }
+        // Enemy target: legal / blocked / cancel tip.
+        if (!under || underSide === phasing) return null
+        const aim = explainAttackAim(map, moverId, hover.q, hover.r)
+        return {
+          title: def.title,
+          src: def.src,
+          detail: aim.detail,
+          ok: aim.ok,
+          cancel: aim.cancel,
+        }
+      }
+      const detail = explainArmedTokenHex(
+        map,
+        tokenKind,
+        hover.q,
+        hover.r,
+        pontoonEdgeHover,
+      )
+      const ok =
+        detail.startsWith('OK') ||
+        detail.includes('click to start') ||
+        detail.includes('click this edge') ||
+        detail.includes('click to request') ||
+        detail.startsWith('Cancel pontoon')
+      return { title: def.title, src: def.src, detail, ok }
+    }
+
+    // Move / declaration: large face on own counters (select, armed, or switch ally).
+    if (
+      moveMode &&
+      boardMode === 'move' &&
+      !dieBusy &&
+      hoveringOwn &&
+      under &&
+      (turnPhase === 'movement' || turnPhase === 'declaration')
+    ) {
+      const detail =
+        under.id === moverId
+          ? 'Click to clear selection'
+          : moverId
+            ? turnPhase === 'declaration'
+              ? 'Click to switch attacker'
+              : 'Click to select this regiment'
+            : turnPhase === 'declaration'
+              ? 'Click to arm attack'
+              : 'Click to select, then hover a hex to move'
+      return {
+        title: 'Select',
+        src: '',
+        detail,
+        ok: true,
+        unitPick: ownUnitPick(under),
+      }
+    }
+    return null
+  }, [
+    boardMode,
+    dieBusy,
+    hover,
+    map,
+    moveMode,
+    moverId,
+    pontoonEdgeHover,
+    tokenKind,
+    tokenPanelHover,
+    turnPhase,
+  ])
+
+  const handleHover = useCallback((next: { q: number; r: number } | null) => {
+    setHover(next)
+    if (!mover || !next) {
+      moveTrailRef.current = []
+      moveTrailActiveRef.current = false
+      setMoveTrail([])
+      setMoveTrailActive(false)
+      return
+    }
+
+    const isOrigin = next.q === mover.q && next.r === mover.r
+    if (isOrigin) {
+      const cancelledDrawnRoute = moveTrailActiveRef.current && moveTrailRef.current.length > 0
+      // Returning along a drawn route to the counter cancels manual drawing and
+      // restores normal automatic hover paths. Hovering the counter again later
+      // starts a new hand-drawn route.
+      moveTrailRef.current = []
+      moveTrailActiveRef.current = !cancelledDrawnRoute
+      setMoveTrail([])
+      setMoveTrailActive(!cancelledDrawnRoute)
+      return
+    }
+    const reachHere = movePlan?.reach.find((cell) => cell.q === next.q && cell.r === next.r)
+    // Purple risky exits are one-click D6 attempts — never hand-draw onto them
+    // (trail planning rejects them and the tip was flipping to “drawn blocked”).
+    if (reachHere?.kind === 'risky') {
+      if (moveTrailActiveRef.current || moveTrailRef.current.length > 0) {
+        moveTrailRef.current = []
+        moveTrailActiveRef.current = false
+        setMoveTrail([])
+        setMoveTrailActive(false)
+      }
+      return
+    }
+    if (!moveTrailActiveRef.current) return
+
+    const reachable = !!reachHere
+    const occupant = unitOnHex(map, next.q, next.r)
+    const friendlyTransit = !!occupant && unitById(occupant.id)?.side === unitById(mover.id)?.side
+    if (!reachable && !friendlyTransit) {
+      // Leaving the highlighted movement area cancels manual drawing. The next
+      // reachable hover is once again calculated by the automatic pathfinder.
+      moveTrailRef.current = []
+      moveTrailActiveRef.current = false
+      setMoveTrail([])
+      setMoveTrailActive(false)
+      return
+    }
+
+    const route = [{ q: mover.q, r: mover.r }, ...moveTrailRef.current]
+    const alreadyAt = route.findIndex((cell) => cell.q === next.q && cell.r === next.r)
+    if (alreadyAt >= 0) {
+      // Moving the pointer backwards trims every cell after the one revisited.
+      const shortened = route.slice(1, alreadyAt + 1)
+      moveTrailRef.current = shortened
+      setMoveTrail(shortened)
+      return
+    }
+
+    const last = route[route.length - 1]!
+    if (oddqNeighbors(last.q, last.r).some((cell) => cell.q === next.q && cell.r === next.r)) {
+      const extended = [...moveTrailRef.current, next]
+      moveTrailRef.current = extended
+      setMoveTrail(extended)
+      return
+    }
+
+    // A very fast pointer can skip a cell; fall back to automatic preview until
+    // it returns to the counter, rather than inventing an unwanted segment.
+    moveTrailRef.current = []
+    moveTrailActiveRef.current = false
+    setMoveTrail([])
+    setMoveTrailActive(false)
+  }, [map, movePlan, mover])
+
+  // Play shortcuts: Esc clears selection; Backspace undoes last step; Space advances the turn button.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
       const target = e.target
@@ -2044,23 +3012,16 @@ export function MapEditor() {
         if (openId) return
         if (terrainPicker) return
         if (appMode !== 'play') return
-        if (tokenKind || equipId) {
+        if (tokenKind) {
           e.preventDefault()
           setTokenKind(null)
-          setEquipId(null)
-          setStatus(
-            boardMode === 'mark'
-              ? 'Mark. Pick a token'
-              : boardMode === 'equip'
-                ? 'Equip. Pick a card'
-                : 'Selection cleared',
-          )
+          setStatus(t('status.selectionCleared'))
           return
         }
         if (unitId) {
           e.preventDefault()
           setUnitId(null)
-          setStatus(boardMode === 'place' ? 'Place. Arm a counter' : 'Play. Select a counter')
+          setStatus(boardMode === 'place' ? t('status.placeArm') : t('status.selectCounter'))
           return
         }
         if (moverId) {
@@ -2076,35 +3037,76 @@ export function MapEditor() {
         undoMove()
         return
       }
-      if ((e.key === 'n' || e.key === 'N') && !e.metaKey && !e.ctrlKey && !e.altKey && appMode === 'play') {
-        if (dieBusy || (!anySpent && campaignOver)) return
+      // Space / N — turn button, unless battle console owns Space (roll / apply).
+      if (
+        (e.code === 'Space' || e.key === 'n' || e.key === 'N') &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        appMode === 'play'
+      ) {
+        if (showCombat && turnPhaseOf(map) === 'combat') return
+        if (e.repeat || dieBusy || moveBusy) return
+        if (campaignOver && sidesOnMap(map).length === 0) return
         e.preventDefault()
-        newMoveTurn()
+        advanceTurnPhase()
       }
     }
 
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [
-    anySpent,
+    advanceTurnPhase,
     appMode,
+    boardMode,
     campaignOver,
     dieBusy,
+    map,
+    moveBusy,
     moveUndo.length,
     moverId,
-    newMoveTurn,
     openId,
+    showCombat,
     terrainPicker,
+    tokenKind,
     undoMove,
     unitId,
-    tokenKind,
-    equipId,
-    boardMode,
   ])
+
+  function assignCharacter(
+    characterId: CharacterId,
+    formation: string | null,
+    inPlay = !!formation,
+  ) {
+    const character = characterById(characterId)
+    setMap((prev) => {
+      let rest = (prev.characters ?? []).filter((assignment) => assignment.characterId !== characterId)
+      // The printed division card has one commander field. Assigning a new
+      // division character replaces the previous card in that field.
+      if (inPlay && formation && character?.attach === 'division') {
+        rest = rest.filter((assignment) => {
+          const assigned = characterById(assignment.characterId)
+          return !(assignment.formation === formation && assigned?.attach === 'division')
+        })
+      }
+      if (!inPlay) return { ...prev, characters: rest.length ? rest : undefined }
+      return {
+        ...prev,
+        characters: [...rest, { characterId, ...(formation ? { formation } : {}) }],
+      }
+    })
+    setStatus(
+      inPlay && formation
+        ? `${character?.name ?? characterId} → ${formation}`
+        : inPlay
+          ? `${character?.name ?? characterId} in play`
+          : `${character?.name ?? characterId} removed from play`,
+    )
+  }
 
   return (
     <div className={`editor editor--${appMode}`}>
-      <nav className="editor__nav" aria-label={appMode === 'play' ? 'Play toolbar' : 'Edit toolbar'}>
+      <nav className="editor__nav" aria-label={appMode === 'play' ? t('nav.playToolbar') : t('nav.editToolbar')}>
         <NavMenu
           id="game"
           openId={openId}
@@ -2113,7 +3115,7 @@ export function MapEditor() {
           panelClassName="nav-menu__panel--game"
         >
           <section className="setup-section">
-            <h3 className="setup-section__title">Mode</h3>
+            <h3 className="setup-section__title">{t('nav.mode')}</h3>
             <div className="nav-menu__row">
               <button
                 type="button"
@@ -2124,7 +3126,7 @@ export function MapEditor() {
                   closeMenu()
                 }}
               >
-                Play
+                {t('nav.play')}
               </button>
               <button
                 type="button"
@@ -2135,175 +3137,169 @@ export function MapEditor() {
                   closeMenu()
                 }}
               >
-                Edit
+                {t('nav.edit')}
               </button>
             </div>
           </section>
           <section className="setup-section">
-            <h3 className="setup-section__title">Session</h3>
+            <h3 className="setup-section__title">{t('nav.session')}</h3>
             <div className="nav-menu__row">
               <button
                 type="button"
                 className="nav-btn"
                 disabled={dieBusy}
-                title="Clear units and campaign; keep the painted map"
+                title={t('nav.newTitle')}
                 onClick={() => {
                   handleNewGame()
                   closeMenu()
                 }}
               >
-                New
+                {t('nav.new')}
               </button>
               <button
                 type="button"
                 className="nav-btn"
                 disabled={dieBusy}
-                title="Choose where to save the game (units, date, weather, map)"
+                title={t('nav.saveTitle')}
                 onClick={() => {
                   closeMenu()
                   void handleSaveGame()
                 }}
               >
-                Save
+                {t('nav.save')}
               </button>
               <button
                 type="button"
                 className="nav-btn"
                 disabled={dieBusy}
-                title="Choose a game file to load"
+                title={t('nav.loadTitle')}
                 onClick={() => {
                   closeMenu()
                   handleLoadGame()
                 }}
               >
-                Load
+                {t('nav.load')}
               </button>
             </div>
           </section>
         </NavMenu>
+        <LanguageToggle />
 
         {appMode === 'play' ? (
           <>
-            <div className="play-board-modes" role="group" aria-label="Board mode">
+            <div className="play-board-modes" role="group" aria-label={t('nav.boardMode')}>
               {(
                 [
-                  ['move', 'Move'],
-                  ['place', 'Place'],
-                  ['mark', 'Mark'],
-                  ['equip', 'Equip'],
+                  ['move', 'nav.move'],
+                  ['place', 'nav.place'],
                 ] as const
-              ).map(([id, label]) => (
+              ).map(([id, labelKey]) => (
                 <button
                   key={id}
                   type="button"
                   className={`nav-btn${boardMode === id ? ' is-active' : ''}`}
                   onClick={() => selectBoardMode(id)}
+                  disabled={
+                    turnPhase === 'combat' ||
+                    (turnPhase === 'declaration' && id !== 'move')
+                  }
                   aria-pressed={boardMode === id}
                   title={
                     id === 'move'
-                      ? 'Select and move counters'
-                      : id === 'place'
-                        ? 'Place counters from the tray'
-                        : id === 'mark'
-                          ? 'Place action tokens on the map'
-                          : 'Attach equipment cards to a regiment'
+                      ? turnPhase === 'declaration'
+                        ? t('nav.moveDeclareTitle')
+                        : t('nav.moveTitle')
+                      : t('nav.placeTitle')
                   }
                 >
-                  {label}
+                  {t(labelKey)}
                 </button>
               ))}
             </div>
 
-            <div
-              className={`play-move${
-                (mover && movePlan && !dieBusy) || tokenKind || equipId || unitId ? '' : ' is-idle'
-              }`}
-              role="status"
-            >
-              <span className="play-move__unit">
-                {dieBusy
-                  ? 'Weather die rolling…'
-                  : tokenKind
-                    ? `Armed mark: ${tokenDef(tokenKind)?.title ?? tokenKind} · Esc to clear`
-                    : equipId
-                      ? `Armed equip: ${equipmentById(equipId)?.title ?? equipId} · Esc to clear`
-                      : unitId
-                        ? `Placing ${unitById(unitId)?.badge ?? unitId} · click a hex`
-                        : mover && movePlan
-                          ? `${unitById(mover.id)?.badge} ${unitById(mover.id)?.name}${
-                              mover.step === 1 ? ', reduced' : ''
-                            } · OP ${movePlan.remaining}/${movePlan.op}${
-                              movePlan.stopped
-                                ? ' · stopped · no hex moves'
-                                : movePlan.remaining <= 0 || movePlan.reach.length === 0
-                                  ? ' · no hex moves'
-                                  : ''
-                            }`
-                          : boardMode === 'place'
-                            ? 'Place · open tray or select a counter'
-                            : boardMode === 'mark'
-                              ? 'Mark · pick a token'
-                              : boardMode === 'equip'
-                                ? 'Equip · pick a card'
-                                : 'Move · select a counter'}
-                {!dieBusy && !tokenKind && !equipId && hover
-                  ? ` · ${hover.q},${hover.r} ${TERRAIN_LABELS[getTerrain(map, hover.q, hover.r) ?? 'field']}${
-                      hoverPieceDef
-                        ? ` · ${hoverPieceDef.badge}${hoverPiece?.step === 1 ? '↓' : ''}`
-                        : ''
-                    }`
-                  : ''}
-                {!dieBusy && boardMode === 'move' && moveHint ? ` · ${moveHint}` : ''}
-              </span>
-              {mover ? (
-                <>
-                  <span className="play-hud-meta" title="Attached marks and equipment">
-                    {tokensOnUnit(map, mover.id).map((t) => (
-                      <span key={t.id} className="play-hud-chip">
-                        {tokenDef(t.kind)?.title ?? t.kind}
-                      </span>
-                    ))}
-                    {gearOnUnit(map, mover.id).map((g) => (
-                      <span key={g.id} className="play-hud-chip">
-                        {equipmentById(g.tokenId)?.title ?? g.tokenId}
-                      </span>
-                    ))}
-                  </span>
-                  <button
-                    type="button"
-                    className="nav-btn"
-                    title="Open this unit's division sheet"
-                    onClick={() => {
-                      setShowDivisions(true)
-                      raiseAid('divisions')
-                    }}
+            <div className="editor__nav-spacer" />
+
+            <div className="play-turn-cluster" role="group" aria-label={t('nav.turn')}>
+              {(() => {
+                const active = activeSideOf(map)
+                const sideTone = SIDE_COLORS[active]
+                return (
+                  <span
+                    className="nav-btn nav-btn--turn play-phase-chip"
+                    style={{ '--play-side-fill': sideTone.fill } as CSSProperties}
+                    title={`${turnPhaseLabel(turnPhase)} · next: ${sidesOnMap(map).map(sideLabel).join(' → ') || '—'}`}
+                    aria-label={`${sideLabel(active)} · ${turnPhaseLabel(turnPhase)}`}
                   >
-                    Div
-                  </button>
-                </>
-              ) : null}
+                    <span className="play-phase-chip__swatch" aria-hidden />
+                    {sideLabel(active)}
+                  </span>
+                )
+              })()}
+
               <button
                 type="button"
-                className="nav-btn"
-                onClick={undoMove}
-                disabled={moveUndo.length === 0}
-                title="Undo last move step"
+                className="nav-btn nav-btn--turn"
+                onClick={advanceTurnPhase}
+                disabled={dieBusy || moveBusy || (campaignOver && sidesOnMap(map).length === 0)}
+                title={
+                  (turnPhase === 'movement'
+                    ? t('nav.finishMovementTitle')
+                    : turnPhase === 'declaration' && attackCount > 0 && declaredCombatReady
+                      ? t('nav.startCombatTitle')
+                      : turnPhase === 'declaration' && skipDeclared
+                        ? t('nav.skipIllegalTitle')
+                        : turnPhase === 'declaration' && attackCount > 0
+                          ? t('nav.assignAttackersTitle')
+                          : turnPhase === 'combat' && attackCount > 0
+                            ? t('nav.openCombatTitle')
+                            : t('nav.endTurnTitle')) + ' · Space'
+                }
               >
-                Back
+                {turnPhase === 'movement'
+                  ? t('nav.finishMovement')
+                  : turnPhase === 'declaration' && attackCount > 0 && declaredCombatReady
+                    ? t('nav.startCombat', { n: attackCount })
+                    : turnPhase === 'declaration' && skipDeclared
+                      ? t('nav.endTurn')
+                      : turnPhase === 'combat' && attackCount > 0
+                        ? t('nav.combatCount', { n: attackCount })
+                        : turnPhase === 'declaration' && attackCount > 0
+                          ? t('nav.startCombat', { n: attackCount })
+                          : t('nav.endTurn')}
+              </button>
+
+              <button
+                type="button"
+                className="nav-btn nav-btn--turn nav-btn--undo-turn"
+                onClick={undoTurn}
+                disabled={
+                  dieBusy || moveBusy || !!casualtyAnims || turnUndo.length === 0
+                }
+                title={t('nav.undoTurn')}
+                aria-label={t('nav.undoTurn')}
+              >
+                <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden>
+                  <path
+                    d="M3.2 4.2H8a3.3 3.3 0 1 1 0 6.6H5.2"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M5.2 1.8 2.4 4.2 5.2 6.6"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
               </button>
             </div>
 
             <div className="editor__nav-spacer" />
-
-            <button
-              type="button"
-              className="nav-btn nav-btn--turn"
-              onClick={newMoveTurn}
-              disabled={dieBusy || (!anySpent && campaignOver)}
-              title="Restore OP, advance one day, roll the month die"
-            >
-              New turn
-            </button>
 
             <button
               type="button"
@@ -2318,11 +3314,11 @@ export function MapEditor() {
                 })
               }}
               aria-pressed={showCalendar}
-              title="Date, weather die, and calendar board (left)"
+              title={t('nav.turnDateTitle')}
             >
-              <span className="nav-menu__label">Turn</span>
+              <span className="nav-menu__label">{t('nav.turn')}</span>
               <span className="nav-menu__summary">
-                {formatCampaignShort(campaignDate)} · {WEATHER_LABELS[weather]}
+                {formatCampaignShort(campaignDate)} · {weatherLabel(weather)}
               </span>
             </button>
 
@@ -2330,22 +3326,22 @@ export function MapEditor() {
               id="aids"
               openId={openId}
               onOpenChange={setOpenId}
-              label="Aids"
+              label={t('nav.aids')}
               summary={
                 [
-                  showRules && 'Rules',
-                  showCrt && 'CRT',
-                  showCharacters && 'Chars',
-                  showDivisions && 'Div',
-                  showCalendar && calendarFocusWeather && 'Weather',
+                  showRules && t('nav.rules'),
+                  showCrt && t('nav.crt'),
+                  showCombat && t('nav.combat'),
+                  showDivisions && t('nav.divisions'),
+                  showCalendar && calendarFocusWeather && t('nav.weatherTable'),
                 ]
                   .filter(Boolean)
-                  .join(' · ') || 'refs'
+                  .join(' · ') || t('nav.aidsRefs')
               }
               accent={
                 showRules ||
                 showCrt ||
-                showCharacters ||
+                showCombat ||
                 showDivisions ||
                 (showCalendar && calendarFocusWeather)
               }
@@ -2362,7 +3358,7 @@ export function MapEditor() {
                     setOpenId(null)
                   }}
                 >
-                  Rules
+                  {t('nav.rules')}
                 </button>
                 <button
                   type="button"
@@ -2373,29 +3369,39 @@ export function MapEditor() {
                     setOpenId(null)
                   }}
                 >
-                  CRT
+                  {t('nav.crt')}
                 </button>
                 <button
                   type="button"
-                  className={`nav-btn${showCharacters ? ' is-active' : ''}`}
+                  className={`nav-btn${showCombat ? ' is-active' : ''}`}
                   onClick={() => {
-                    setShowCharacters((o) => !o)
-                    if (!showCharacters) raiseAid('characters')
+                    if (!showCombat && pendingAttacks(map).length === 0) {
+                      setStatus(
+                        turnPhaseOf(map) === 'combat'
+                          ? t('status.allResolved')
+                          : t('status.noDeclared'),
+                      )
+                      return
+                    }
+                    setShowCombat((o) => !o)
+                    if (!showCombat) raiseAid('combat')
                     setOpenId(null)
                   }}
                 >
-                  Characters
+                  {t('nav.combat')}
                 </button>
                 <button
                   type="button"
                   className={`nav-btn${showDivisions ? ' is-active' : ''}`}
                   onClick={() => {
                     setShowDivisions((o) => !o)
-                    if (!showDivisions) raiseAid('divisions')
+                    if (!showDivisions) {
+                      raiseAid('divisions')
+                    }
                     setOpenId(null)
                   }}
                 >
-                  Divisions
+                  {t('nav.divisions')}
                 </button>
                 <button
                   type="button"
@@ -2408,31 +3414,14 @@ export function MapEditor() {
                     setOpenId(null)
                   }}
                 >
-                  Weather table
+                  {t('nav.weatherTable')}
                 </button>
               </div>
-              <p className="nav-menu__hint">Sheets only. Date and die stay under Turn.</p>
+              <p className="nav-menu__hint">{t('nav.aidsHint')}</p>
             </NavMenu>
           </>
         ) : (
           <>
-            <button
-              type="button"
-              className={`nav-menu__trigger${showTokens || tokenKind ? ' is-accent' : ''}`}
-              onClick={() => {
-                setShowTokens((open) => {
-                  if (!open) raiseAid('tokens')
-                  return !open
-                })
-              }}
-              aria-pressed={showTokens}
-            >
-              <span className="nav-menu__label">Tokens</span>
-              <span className="nav-menu__summary">
-                {tokenKind ? tokenKind : String((map.tokens ?? []).length)}
-              </span>
-            </button>
-
             <div className="editor__nav-spacer" />
 
             <div className="palette palette--inline" role="group" aria-label="Terrain">
@@ -2965,10 +3954,21 @@ export function MapEditor() {
                   </button>
                   <button
                     type="button"
+                    className="file-controls__primary"
+                    onClick={() => {
+                      closeMenu()
+                      void handleSaveDefaultBoard()
+                    }}
+                    title="Export terrain + rivers/bridges. Save as src/map/defaultBoard.json in the project"
+                  >
+                    Save default board…
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => runAndClose(handleLoadDefaultBoard)}
                     title="Restore the shipped marked board (terrain, rivers, bridges)"
                   >
-                    Default board
+                    Load default board
                   </button>
                   <button
                     type="button"
@@ -3027,9 +4027,36 @@ export function MapEditor() {
       </nav>
 
       <div className="editor__body">
+        {(appMode === 'play' || appMode === 'edit') ? (
+          <TokenTray
+            map={map}
+            armed={tokenKind}
+            turnPhase={appMode === 'play' ? turnPhase : undefined}
+            activeSide={appMode === 'play' ? activeSideOf(map) : undefined}
+            focusUnitId={moverId}
+            onArm={(kind) => {
+              setTokenKind(kind)
+              setTokenPanelHover(null)
+              if (kind) {
+                setBoardMode('move')
+                setUnitId(null)
+                setSideKind(null)
+                setShowTokens(false)
+                setStatus(tokenArmInfo(map, kind, turnPhaseOf(map), moverId).tip)
+              } else {
+                setStatus('Move. Select a counter, or pick a mark on the left tray')
+              }
+            }}
+            onBlocked={(_kind, reason) => setStatus(reason)}
+            onTip={(info) => {
+              setTokenPanelHover(info)
+              if (info) setStatus(info.tip)
+            }}
+          />
+        ) : null}
         {appMode === 'play' && showCalendar ? (
           <FloatingAid
-            label="Calendar"
+            label={t('aid.calendar')}
             zIndex={aidZ('calendar')}
             initial={{ x: 12, y: 12 }}
             width={320}
@@ -3056,7 +4083,7 @@ export function MapEditor() {
                 runDieSpin(rolled, () => {
                   setMap((prev) => setWeatherRoll(prev, rolled.weather, rolled.face))
                   setStatus(
-                    `Date: ${formatCampaignDate(next)}. ${WEATHER_LABELS[rolled.weather]}, face ${rolled.face}`,
+                    `Date: ${formatCampaignDate(next)}. ${weatherLabel(rolled.weather)}, face ${rolled.face}`,
                   )
                 })
               }}
@@ -3066,14 +4093,14 @@ export function MapEditor() {
                 setStatus('Rolling…')
                 runDieSpin(rolled, () => {
                   setMap((prev) => setWeatherRoll(prev, rolled.weather, rolled.face))
-                  setStatus(`Die: ${WEATHER_LABELS[rolled.weather]}, face ${rolled.face}`)
+                  setStatus(`Die: ${weatherLabel(rolled.weather)}, face ${rolled.face}`)
                 })
               }}
               onFace={(face) => {
                 if (dieBusy) return
                 const kind = WEATHER_DICE[campaignDate.month][face - 1]!
                 setMap((prev) => setWeatherRoll(prev, kind, face))
-                setStatus(`Die: ${WEATHER_LABELS[kind]}, face ${face}`)
+                setStatus(`Die: ${weatherLabel(kind)}, face ${face}`)
               }}
               onClose={() => {
                 setShowCalendar(false)
@@ -3084,7 +4111,7 @@ export function MapEditor() {
         ) : null}
         {appMode === 'play' && showWeather ? (
           <FloatingAid
-            label="Weather"
+            label={t('aid.weather')}
             zIndex={aidZ('weather')}
             initial={{ x: 12, y: 12 }}
             width={320}
@@ -3095,7 +4122,7 @@ export function MapEditor() {
         ) : null}
         {appMode === 'play' && showCrt ? (
           <FloatingAid
-            label="Combat"
+            label={t('aid.crt')}
             zIndex={aidZ('crt')}
             initial={{
               x: typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 448) : 800,
@@ -3107,9 +4134,75 @@ export function MapEditor() {
             <CrtSheet onClose={() => setShowCrt(false)} />
           </FloatingAid>
         ) : null}
+        {appMode === 'play' && showCombat ? (
+          <FloatingAid
+            label={t('aid.combat')}
+            zIndex={aidZ('combat')}
+            initial={{
+              x: typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 458) : 760,
+              y: 8,
+            }}
+            width={438}
+            onRaise={() => raiseAid('combat')}
+          >
+            <CombatSheet
+              map={map}
+              onMap={setMap}
+              onStatus={setStatus}
+              onOverlay={setCombatOverlay}
+              onMapHexPick={(handler) => {
+                combatMapHexPickRef.current = handler
+              }}
+              onCombatResolved={beginCombatPresentation}
+              onSkipCombat={skipDeclaredCombat}
+              onClose={() => setShowCombat(false)}
+            />
+          </FloatingAid>
+        ) : null}
+        {appMode === 'play' && riskyAttempt ? (
+          <FloatingAid
+            label={t('aid.risky')}
+            zIndex={aidZ('risky')}
+            initial={{
+              x: typeof window !== 'undefined' ? Math.max(12, window.innerWidth - 420) : 720,
+              y: 120,
+            }}
+            width={380}
+            onRaise={() => raiseAid('risky')}
+          >
+            <RiskySheet
+              attempt={riskyAttempt}
+              onResolve={(die) => {
+                const unit = placedUnit(map, riskyAttempt.unitId)
+                if (!unit) return { error: 'Regiment is gone' }
+                const result = resolveRiskyWithdrawal(
+                  map,
+                  unit,
+                  { q: riskyAttempt.q, r: riskyAttempt.r },
+                  die,
+                  moveOpts,
+                )
+                if ('error' in result) {
+                  setStatus(result.error)
+                  return result
+                }
+                setMoveUndo([])
+                moveTrailRef.current = []
+                moveTrailActiveRef.current = false
+                setMoveTrail([])
+                setMoveTrailActive(false)
+                setMap(result.map)
+                const badge = unitById(riskyAttempt.unitId)?.badge
+                setStatus(badge ? `${badge}: ${result.notes.join(' · ')}` : result.notes.join(' · '))
+                return result
+              }}
+              onClose={() => setRiskyAttempt(null)}
+            />
+          </FloatingAid>
+        ) : null}
         {appMode === 'play' && showRules ? (
           <FloatingAid
-            label="Rules"
+            label={t('aid.rules')}
             zIndex={aidZ('rules')}
             initial={{ x: 48, y: 24 }}
             width={440}
@@ -3118,143 +4211,9 @@ export function MapEditor() {
             <RulesSheet onClose={() => setShowRules(false)} />
           </FloatingAid>
         ) : null}
-        {(appMode === 'play' || appMode === 'edit') && showTokens ? (
-          <FloatingAid
-            label="Tokens"
-            zIndex={aidZ('tokens')}
-            initial={{ x: 420, y: 80 }}
-            width={360}
-            onRaise={() => raiseAid('tokens')}
-          >
-            <TokensSheet
-              armed={tokenKind}
-              onArm={(kind) => {
-                setTokenKind(kind)
-                if (kind) {
-                  setBoardMode('mark')
-                  setEquipId(null)
-                  setUnitId(null)
-                  setMoverId(null)
-                  setSideKind(null)
-                  setShowCounters(false)
-                  setShowEquipment(false)
-                }
-              }}
-              onClose={() => {
-                setShowTokens(false)
-                setTokenKind(null)
-                if (boardMode === 'mark') setBoardMode('move')
-              }}
-            />
-            {pendingAttacks(map).length > 0 ? (
-              <div className="token-resolve">
-                <p className="aid__note">
-                  {pendingAttacks(map).length} attack token
-                  {pendingAttacks(map).length === 1 ? '' : 's'} pending.
-                </p>
-                <button
-                  type="button"
-                  className="nav-btn"
-                  onClick={() => {
-                    let next = map
-                    for (const atk of pendingAttacks(map)) {
-                      const defender = unitOnHex(next, atk.q, atk.r)
-                      if (!defender) continue
-                      const adj = new Set(
-                        oddqNeighbors(defender.q, defender.r).map((n) => `${n.q},${n.r}`),
-                      )
-                      const attacker =
-                        (next.units ?? []).find((u) => {
-                          if (!adj.has(`${u.q},${u.r}`)) return false
-                          const a = unitById(u.id)
-                          const d = unitById(defender.id)
-                          return !!(a && d && a.side !== d.side)
-                        }) ?? null
-                      const atkBonus = attacker ? bonusAttackAp(next, attacker, defender) : 0
-                      const defBonus = bonusDefenseAp(next, defender)
-                      // Manual CRT: one step loss as default resolve (player still has CRT open).
-                      next = applyCombatStep(next, defender.id, 1)
-                      setStatus(
-                        `Attack at ${atk.q},${atk.r}: defender −1 step` +
-                          (atkBonus || defBonus
-                            ? ` (AP± ${atkBonus}/${defBonus})`
-                            : '') +
-                          '. Check CRT for the true column.',
-                      )
-                    }
-                    setMap(clearAttackTokens(next))
-                  }}
-                >
-                  Resolve attacks (−1 step each)
-                </button>
-              </div>
-            ) : null}
-          </FloatingAid>
-        ) : null}
-        {appMode === 'play' && showCharacters ? (
-          <FloatingAid
-            label="Characters"
-            zIndex={aidZ('characters')}
-            initial={{ x: 80, y: 40 }}
-            width={480}
-            onRaise={() => raiseAid('characters')}
-          >
-            <CharactersSheet
-              assignments={map.characters ?? []}
-              onAssign={(characterId: CharacterId, formation) => {
-                setMap((prev) => {
-                  const rest = (prev.characters ?? []).filter((a) => a.characterId !== characterId)
-                  if (!formation) {
-                    return { ...prev, characters: rest.length ? rest : undefined }
-                  }
-                  return {
-                    ...prev,
-                    characters: [...rest, { characterId, formation }],
-                  }
-                })
-                setStatus(
-                  formation
-                    ? `${characterId} → ${formation}`
-                    : `${characterId} removed from play`,
-                )
-              }}
-              onClose={() => setShowCharacters(false)}
-            />
-          </FloatingAid>
-        ) : null}
-        {(appMode === 'play' || appMode === 'edit') && showEquipment ? (
-          <FloatingAid
-            label="Equipment"
-            zIndex={aidZ('equipment')}
-            initial={{ x: 360, y: 48 }}
-            width={420}
-            onRaise={() => raiseAid('equipment')}
-          >
-            <EquipmentSheet
-              armed={equipId}
-              onArm={(id) => {
-                setEquipId(id)
-                if (id) {
-                  setBoardMode('equip')
-                  setTokenKind(null)
-                  setUnitId(null)
-                  setMoverId(null)
-                  setSideKind(null)
-                  setShowCounters(false)
-                  setShowTokens(false)
-                }
-              }}
-              onClose={() => {
-                setShowEquipment(false)
-                setEquipId(null)
-                if (boardMode === 'equip') setBoardMode('move')
-              }}
-            />
-          </FloatingAid>
-        ) : null}
         {appMode === 'play' && showDivisions ? (
           <FloatingAid
-            label="Divisions"
+            label={t('aid.divisions')}
             zIndex={aidZ('divisions')}
             initial={{ x: 24, y: 56 }}
             width={520}
@@ -3266,28 +4225,36 @@ export function MapEditor() {
                 (unitId && unitById(unitId)?.formation) ||
                 null
               }
+              map={map}
+              armedUnitId={unitId}
+              onArmUnit={(id, step) => {
+                armUnit(id, step)
+                setBoardMode('place')
+                setTokenKind(null)
+              }}
+              onRemoveUnit={(id) => {
+                setMap((previous) => {
+                  const gear = previous.gear
+                  const next = removeUnit(previous, id)
+                  return gear?.length ? { ...next, gear } : next
+                })
+                if (unitId === id) setUnitId(null)
+                if (moverId === id) setMoverId(null)
+                const def = unitById(id)
+                setStatus(`${def?.badge ?? id} returned from map to division`)
+              }}
+              onAssignCharacter={assignCharacter}
+              onAssignGear={(tokenId, targetUnitId, slot, gearId) => {
+                const result = assignGearToSlot(map, tokenId, targetUnitId, slot, gearId)
+                setMap(result.map)
+                setStatus(result.message)
+              }}
+              onRemoveGear={(gearId) => {
+                const result = removeGearById(map, gearId)
+                setMap(result.map)
+                setStatus(result.message)
+              }}
               onClose={() => setShowDivisions(false)}
-            />
-          </FloatingAid>
-        ) : null}
-        {appMode === 'play' && showCounters ? (
-          <FloatingAid
-            label="Counters"
-            zIndex={aidZ('counters')}
-            initial={{ x: 16, y: 120 }}
-            width={420}
-            onRaise={() => raiseAid('counters')}
-          >
-            <CountersSheet
-              units={map.units ?? []}
-              armedId={unitId}
-              armedStep={armedStep}
-              onArm={armUnit}
-              onSetStep={setArmedUnitStep}
-              onRemove={removeUnitFromMap}
-              onStatsChange={() => refreshRoster((revision) => revision + 1)}
-              viewScale={viewScale}
-              onClose={closeCounters}
             />
           </FloatingAid>
         ) : null}
@@ -3336,6 +4303,36 @@ export function MapEditor() {
               Points
             </button>
           ) : null}
+          {appMode === 'edit' ? (
+            <button
+              type="button"
+              className={`nav-btn${tool === 'cities' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'cities'}
+              title="Place a red point at the visual center of each printed city"
+              onClick={() => {
+                setTool((current) => current === 'cities' ? 'paint' : 'cities')
+                setLayerMode('map')
+                setStatus('City centers: click the visual center of each city; click a red point to remove it')
+              }}
+            >
+              Cities
+            </button>
+          ) : null}
+          {appMode === 'edit' ? (
+            <button
+              type="button"
+              className={`nav-btn${tool === 'bridges' ? ' is-active' : ''}`}
+              aria-pressed={tool === 'bridges'}
+              title="Place a blue point at the visual center of each printed bridge symbol"
+              onClick={() => {
+                setTool((current) => current === 'bridges' ? 'paint' : 'bridges')
+                setLayerMode('map')
+                setStatus('Bridge centers: click the middle of each bridge symbol; click a blue point to remove it')
+              }}
+            >
+              Bridges
+            </button>
+          ) : null}
           {appMode === 'edit' && tool === 'points' ? (
             <button
               type="button"
@@ -3366,8 +4363,17 @@ export function MapEditor() {
           visibleTerrains={visibleTerrains}
           visibleSides={visibleSides}
           hover={hover}
-          onHover={setHover}
+          onHover={(hex) => {
+            handleHover(hex)
+            if (!hex || !tokenKind || !['pontoon', 'stuka', 'mines'].includes(tokenKind)) {
+              setPontoonEdgeHover(null)
+            }
+          }}
           onPaint={paint}
+          riverEdgePick={appMode === 'play' && (tokenKind === 'pontoon' || tokenKind === 'stuka' || tokenKind === 'mines')}
+          onRiverEdgeHover={setPontoonEdgeHover}
+          armedTokenKind={appMode === 'play' || appMode === 'edit' ? tokenKind : null}
+          tokenHint={tokenHint}
           mapImages={mapImages}
           layerMode={layerMode}
           align={
@@ -3400,6 +4406,8 @@ export function MapEditor() {
           onVertexPin={moveVertexPin}
           pointBrush={tool === 'points' ? pointBrushView?.overlay ?? null : null}
           onPointBrush={placePointBrush}
+          onCityCenter={placeCityCenter}
+          onBridgeCenter={placeBridgeCenter}
           sideAnchor={sideAnchor}
           sideMode={sideKind != null}
           sideKind={sideKind}
@@ -3409,9 +4417,12 @@ export function MapEditor() {
           unitMode={unitId != null}
           armedUnitId={moveMode ? moverId ?? unitId : unitId}
           moveMode={moveMode}
-          moveOverlay={moveBusy ? null : moveOverlay}
+          moveOverlay={moveBusy || tokenKind ? null : moveOverlay}
+          combatOverlay={combatOverlay}
           moveAnim={moveAnim}
           onMoveAnimComplete={finishMoveAnim}
+          casualtyAnims={casualtyAnims}
+          onCasualtyAnimComplete={finishCasualtyAnim}
           onDropUnit={dropUnitOnHex}
           onDoubleClickHex={appMode === 'edit' ? openTerrainPicker : undefined}
           onSheetReady={() => {
@@ -3583,13 +4594,13 @@ height: ${loaderBox.height}%;`}</pre>
             <h1 id="start-menu-title" className="start-menu__title">
               München 1944
             </h1>
-            <p className="start-menu__lead">Start a new game or load a saved one.</p>
+            <p className="start-menu__lead">{t('start.lead')}</p>
             <div className="start-menu__actions">
               <button type="button" className="start-menu__btn start-menu__btn--primary" onClick={handleStartMenuNew}>
-                New game
+                {t('start.new')}
               </button>
               <button type="button" className="start-menu__btn" onClick={handleStartMenuLoad}>
-                Load…
+                {t('start.load')}
               </button>
             </div>
           </div>
@@ -3623,7 +4634,7 @@ height: ${loaderBox.height}%;`}</pre>
       ) : null}
 
       <p className="editor__statusbar" role="status">
-        {appMode === 'play' ? 'Play' : 'Edit map'}
+        {appMode === 'play' ? t('status.play') : t('status.edit')}
         {` · ${status}`}
         {` · ${formatCampaignDate(campaignDate)}`}
         {` · ${formatGridSize(map)}`}
@@ -3632,9 +4643,11 @@ height: ${loaderBox.height}%;`}</pre>
         {appMode === 'edit' && sideAnchor ? ` · hex ${sideAnchor.q},${sideAnchor.r}` : ''}
         {appMode === 'edit' && sideHover ? ` · side with ${sideHover.q},${sideHover.r}` : ''}
         {unitId ? ` · ${unitById(unitId)?.badge ?? unitId}${armedStep === 1 ? ' reduced' : ''}` : ''}
-        {appMode === 'play' ? ` · ${WEATHER_LABELS[weather]}` : ''}
+        {appMode === 'play' ? ` · ${weatherLabel(weather)}` : ''}
         {mover && movePlan ? ` · ${unitById(mover.id)?.badge ?? mover.id} ${movePlan.remaining}/${movePlan.op}` : ''}
-        {moveHint
+        {tokenKind && hover && !(tokenKind === 'attack' && hoverPieceDef?.side === activeSideOf(map))
+          ? ` · ${explainArmedTokenHex(map, tokenKind, hover.q, hover.r, pontoonEdgeHover, tokenKind === 'attack' ? moverId : null)}`
+          : moveHint
           ? ` · ${moveHint}`
           : hover
             ? ` · ${hover.q},${hover.r}${
@@ -3660,11 +4673,12 @@ function documentFromParsed(
     gridOpacity: number
   },
 ) {
-  const persist = parsed.mapAlign ?? loadAlignFromStorage()
-  if (!persist) return { ...fallback, map: parsed }
+  const corrected = restoreMissingTargetCenters(applyShippedBoardFixes(parsed))
+  const persist = corrected.mapAlign ?? loadAlignFromStorage()
+  if (!persist) return { ...fallback, map: corrected }
   const viewportFit = frameOnOpen(persist.viewportFit)
   return {
-    map: parsed,
+    map: corrected,
     align: alignFromPersist(persist),
     viewZoom:
       viewportFit === 'free' && persist.viewZoom !== undefined
@@ -3677,7 +4691,68 @@ function documentFromParsed(
 }
 
 function bundledDefaultMap(): MapData {
-  return parseMap(JSON.stringify(bundledDefaultBoard))
+  return applyShippedBoardFixes(parseMap(JSON.stringify(bundledDefaultBoard)))
+}
+
+/** Prefer a free town near the red mark; do not jump across the board to a distant city. */
+const CITY_CENTER_HEX_SNAP = HEX_SIZE * 1.35
+
+/** Give every visual city center its own town hex; older edits could reuse one hex. */
+function normalizeCityCenterHexes(map: MapData): MapData {
+  if (!map.cityCenters?.length) return map
+  const used = new Set<string>()
+  let next = map
+  let changed = false
+  const cityCenters = map.cityCenters.map((center) => {
+    const towns: { q: number; r: number; distance: number }[] = []
+    const nearHexes: { q: number; r: number; distance: number }[] = []
+    for (let r = 0; r < next.height; r += 1) {
+      for (let q = 0; q < next.width; q += 1) {
+        const point = axialToPixel(q, r, HEX_SIZE)
+        const distance = Math.hypot(point.x - center.x, point.y - center.y)
+        nearHexes.push({ q, r, distance })
+        if (getTerrain(next, q, r) === 'town') towns.push({ q, r, distance })
+      }
+    }
+    towns.sort((a, b) => a.distance - b.distance)
+    nearHexes.sort((a, b) => a.distance - b.distance)
+    let target =
+      towns.find(
+        (candidate) =>
+          !used.has(`${candidate.q},${candidate.r}`) && candidate.distance <= CITY_CENTER_HEX_SNAP,
+      ) ?? null
+    if (!target) {
+      // Old saves may mark two cities on one hex and lack a local town tile (e.g. Gausberg).
+      const promote = nearHexes.find(
+        (candidate) =>
+          !used.has(`${candidate.q},${candidate.r}`) && candidate.distance <= CITY_CENTER_HEX_SNAP,
+      )
+      if (promote) {
+        next = setTerrain(next, promote.q, promote.r, 'town')
+        target = promote
+      }
+    }
+    if (!target) {
+      target = towns.find((candidate) => !used.has(`${candidate.q},${candidate.r}`)) ?? null
+    }
+    if (!target) return center
+    used.add(`${target.q},${target.r}`)
+    if (target.q === center.q && target.r === center.r) return center
+    changed = true
+    return { ...center, q: target.q, r: target.r }
+  })
+  if (!changed && next === map) return map
+  return { ...next, cityCenters }
+}
+
+/** Keep current play state, but restore authoritative visual target centers in older saves. */
+function restoreMissingTargetCenters(map: MapData): MapData {
+  const shipped = bundledDefaultMap()
+  return normalizeCityCenterHexes({
+    ...map,
+    cityCenters: map.cityCenters?.length ? map.cityCenters : shipped.cityCenters,
+    bridgeCenters: map.bridgeCenters?.length ? map.bridgeCenters : shipped.bridgeCenters,
+  })
 }
 
 /** True when the board has no painted terrain and no river/bridge sides. */
@@ -3710,9 +4785,9 @@ function loadInitialDocument(): {
 
   // Board from autosave, always as a fresh game — New/Load chosen on the start overlay.
   try {
-    const raw = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(GAME_SAVE_KEY)
+    const raw = localStorage.getItem(STORAGE_KEY) ?? readGameSaveFromStorage()
     if (raw) {
-      const parsed = parseMap(raw)
+      const parsed = restoreMissingTargetCenters(parseMap(raw))
       // After a key bump, autosave may be an empty board — prefer the shipped default.
       const board = isBlankBoard(parsed) && !isBlankBoard(bundled) ? bundled : parsed
       return documentFromParsed(newGameMap(board), fallback)

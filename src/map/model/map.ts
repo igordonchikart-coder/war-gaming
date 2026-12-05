@@ -15,12 +15,26 @@ import {
   type PlacedUnit,
   type Terrain,
   type TokenKind,
+  type TurnPhase,
   type UnitGear,
   type ViewportFitMode,
 } from './types'
 import { isEquipmentId } from '../../game/equipment'
 import { isCampaignStart, isValidCampaignDate, type DieFace } from '../../game/calendar'
-import { unitById } from '../../game/roster'
+import { unitById, type Side } from '../../game/roster'
+
+const MAP_SIDES = new Set<Side>(['free', 'loyal', 'bears', 'fenrir'])
+const TURN_PHASES = new Set<TurnPhase>(['movement', 'declaration', 'combat'])
+
+function parseActiveSide(raw: unknown): Side | undefined {
+  return typeof raw === 'string' && MAP_SIDES.has(raw as Side) ? (raw as Side) : undefined
+}
+
+function parseTurnPhase(raw: unknown): TurnPhase | undefined {
+  return typeof raw === 'string' && TURN_PHASES.has(raw as TurnPhase)
+    ? (raw as TurnPhase)
+    : undefined
+}
 import { oddqNeighbors } from '../../hex/math'
 
 const LAYER_MODES = new Set(['both', 'map', 'grid'])
@@ -190,7 +204,13 @@ export function resizeMap(map: MapData, width: number, height: number): MapData 
     ...(map.weather ? { weather: map.weather } : {}),
     ...(map.date ? { date: map.date } : {}),
     ...(map.weatherFace ? { weatherFace: map.weatherFace } : {}),
+    ...(map.activeSide ? { activeSide: map.activeSide } : {}),
+    ...(map.turnPhase ? { turnPhase: map.turnPhase } : {}),
+    ...(map.eliminated?.length ? { eliminated: map.eliminated } : {}),
+    ...(map.stukaUsed ? { stukaUsed: map.stukaUsed } : {}),
     ...(map.mapAlign ? { mapAlign: map.mapAlign } : {}),
+    ...(map.cityCenters?.length ? { cityCenters: map.cityCenters } : {}),
+    ...(map.bridgeCenters?.length ? { bridgeCenters: map.bridgeCenters } : {}),
   }
 }
 
@@ -206,10 +226,17 @@ export function serializeMap(map: MapData): string {
   if (map.tokens?.length) payload.tokens = map.tokens
   if (map.characters?.length) payload.characters = map.characters
   if (map.gear?.length) payload.gear = map.gear
+  if (map.spentEquipment?.length) payload.spentEquipment = map.spentEquipment
   if (map.weather) payload.weather = map.weather
   if (map.date) payload.date = map.date
   if (map.weatherFace) payload.weatherFace = map.weatherFace
+  if (map.activeSide) payload.activeSide = map.activeSide
+  if (map.turnPhase) payload.turnPhase = map.turnPhase
+  if (map.eliminated?.length) payload.eliminated = map.eliminated
+  if (map.stukaUsed) payload.stukaUsed = map.stukaUsed
   if (map.mapAlign) payload.mapAlign = map.mapAlign
+  if (map.cityCenters?.length) payload.cityCenters = map.cityCenters
+  if (map.bridgeCenters?.length) payload.bridgeCenters = map.bridgeCenters
   return JSON.stringify(payload, null, 2)
 }
 
@@ -258,9 +285,47 @@ export function parseMap(json: string): MapData {
   const tokens = parseTokens(obj.tokens, w, h)
   const characters = parseCharacters(obj.characters)
   const gear = parseGear(obj.gear)
+  const spentEquipment = Array.isArray(obj.spentEquipment)
+    ? obj.spentEquipment.filter(isEquipmentId)
+    : []
   const weather = parseWeather(obj.weather)
   const date = parseDate(obj.date)
   const weatherFace = parseWeatherFace(obj.weatherFace)
+  const activeSide = parseActiveSide(obj.activeSide)
+  const turnPhase = parseTurnPhase(obj.turnPhase)
+  const eliminated = Array.isArray(obj.eliminated)
+    ? [...new Set(obj.eliminated.filter((id): id is string => typeof id === 'string' && !!unitById(id)))]
+    : []
+  const rawStukaUsed = Number(obj.stukaUsed)
+  const stukaUsed = Number.isInteger(rawStukaUsed) ? Math.max(0, Math.min(3, rawStukaUsed)) : 0
+  const cityCenters = Array.isArray(obj.cityCenters)
+    ? obj.cityCenters.flatMap((raw) => {
+        if (!raw || typeof raw !== 'object') return []
+        const row = raw as Record<string, unknown>
+        const q = Number(row.q)
+        const r = Number(row.r)
+        const x = Number(row.x)
+        const y = Number(row.y)
+        if (!Number.isInteger(q) || !Number.isInteger(r) || !Number.isFinite(x) || !Number.isFinite(y)) return []
+        if (q < 0 || r < 0 || q >= w || r >= h || tiles[r * w + q] !== 'town') return []
+        return [{ q, r, x, y }]
+      })
+    : []
+  const bridgeCenters = Array.isArray(obj.bridgeCenters)
+    ? obj.bridgeCenters.flatMap((raw) => {
+        if (!raw || typeof raw !== 'object') return []
+        const row = raw as Record<string, unknown>
+        const q = Number(row.q)
+        const r = Number(row.r)
+        const q2 = Number(row.q2)
+        const r2 = Number(row.r2)
+        const x = Number(row.x)
+        const y = Number(row.y)
+        if (![q, r, q2, r2].every(Number.isInteger) || !Number.isFinite(x) || !Number.isFinite(y)) return []
+        if (q < 0 || r < 0 || q >= w || r >= h || q2 < 0 || r2 < 0 || q2 >= w || r2 >= h) return []
+        return [{ q, r, q2, r2, x, y }]
+      })
+    : []
   return {
     version: 1,
     width: w,
@@ -271,10 +336,17 @@ export function parseMap(json: string): MapData {
     ...(tokens.length ? { tokens } : {}),
     ...(characters.length ? { characters } : {}),
     ...(gear.length ? { gear } : {}),
+    ...(spentEquipment.length ? { spentEquipment } : {}),
     ...(weather ? { weather } : {}),
     ...(date ? { date } : {}),
     ...(weatherFace ? { weatherFace } : {}),
+    ...(activeSide ? { activeSide } : {}),
+    ...(turnPhase ? { turnPhase } : {}),
+    ...(eliminated.length ? { eliminated } : {}),
+    ...(stukaUsed ? { stukaUsed } : {}),
     ...(mapAlign ? { mapAlign } : {}),
+    ...(cityCenters.length ? { cityCenters } : {}),
+    ...(bridgeCenters.length ? { bridgeCenters } : {}),
   }
 }
 
@@ -291,8 +363,9 @@ export function placedUnit(map: MapData, id: string): PlacedUnit | null {
  * Another piece on that hex leaves the map unchanged. A new piece starts at `step`.
  */
 export function placeUnit(map: MapData, id: string, q: number, r: number, step: 0 | 1): MapData {
-  if (!inBounds(map, q, r) || !unitById(id)) return map
+  if (!inBounds(map, q, r) || !unitById(id) || map.eliminated?.includes(id)) return map
   const units = map.units ?? []
+  if (unitById(id)?.perk === 'garrison' && !units.some((unit) => unit.id === id) && getTerrain(map, q, r) !== 'town') return map
   const occupant = units.find((unit) => unit.q === q && unit.r === r)
   if (occupant && occupant.id !== id) return map
   const current = units.find((unit) => unit.id === id)
@@ -329,12 +402,20 @@ export function setUnitStep(map: MapData, id: string, step: 0 | 1): MapData {
   const next = units.slice()
   const unit: PlacedUnit = { id: current.id, q: current.q, r: current.r, step }
   if (spent > 0) unit.spent = spent
+  if (current.attacked) unit.attacked = true
   next[index] = unit
   return { ...map, units: next }
 }
 
 /** Move a piece that is already on the map and record the OP spent after the path. */
-export function commitMove(map: MapData, id: string, q: number, r: number, spent: number): MapData {
+export function commitMove(
+  map: MapData,
+  id: string,
+  q: number,
+  r: number,
+  spent: number,
+  opts?: { attacked?: boolean },
+): MapData {
   if (!inBounds(map, q, r)) return map
   const units = map.units ?? []
   const index = units.findIndex((unit) => unit.id === id)
@@ -343,10 +424,22 @@ export function commitMove(map: MapData, id: string, q: number, r: number, spent
   if (occupant) return map
   const current = units[index]!
   const nextSpent = spent > 0 ? spent : 0
-  if (current.q === q && current.r === r && (current.spent ?? 0) === nextSpent) return map
+  const nextAttacked =
+    opts && Object.prototype.hasOwnProperty.call(opts, 'attacked')
+      ? !!opts.attacked
+      : !!current.attacked
+  if (
+    current.q === q &&
+    current.r === r &&
+    (current.spent ?? 0) === nextSpent &&
+    !!current.attacked === nextAttacked
+  ) {
+    return map
+  }
   const next = units.slice()
   const unit: PlacedUnit = { id, q, r, step: current.step }
   if (nextSpent > 0) unit.spent = nextSpent
+  if (nextAttacked) unit.attacked = true
   next[index] = unit
   let nextMap: MapData = { ...map, units: next }
   if (nextMap.tokens?.length) {
@@ -357,18 +450,25 @@ export function commitMove(map: MapData, id: string, q: number, r: number, spent
       ),
     }
   }
+  // Any movement cancels hospital care (medical card stays spent), even town-to-town.
+  if (current.q !== q || current.r !== r) {
+    const tokens = nextMap.tokens ?? []
+    const filtered = tokens.filter((t) => !(t.kind === 'hospital' && t.unitId === id))
+    if (filtered.length !== tokens.length) {
+      nextMap = { ...nextMap, tokens: filtered.length ? filtered : undefined }
+    }
+  }
   return nextMap
 }
 
-/** A new turn: every piece has its full OP again. Positions and weather stay. */
+/** A new turn: every piece has its full OP again and may attack again. */
 export function clearSpent(map: MapData): MapData {
-  if (!map.units?.some((unit) => unit.spent)) return map
+  if (!map.units?.some((unit) => unit.spent || unit.attacked)) return map
   return {
     ...map,
     units: map.units.map((unit) => {
-      if (!unit.spent) return unit
-      const next: PlacedUnit = { id: unit.id, q: unit.q, r: unit.r, step: unit.step }
-      return next
+      if (!unit.spent && !unit.attacked) return unit
+      return { id: unit.id, q: unit.q, r: unit.r, step: unit.step }
     }),
   }
 }
@@ -386,6 +486,8 @@ export function newGameMap(map: MapData): MapData {
   }
   if (map.sides?.length) next.sides = map.sides
   if (map.mapAlign) next.mapAlign = map.mapAlign
+  if (map.cityCenters?.length) next.cityCenters = map.cityCenters.map((point) => ({ ...point }))
+  if (map.bridgeCenters?.length) next.bridgeCenters = map.bridgeCenters.map((point) => ({ ...point }))
   return next
 }
 
@@ -471,6 +573,7 @@ function parseUnits(raw: unknown, width: number, height: number): PlacedUnit[] {
     if (other && other !== id) byId.delete(other)
     const placed: PlacedUnit = { id, q, r, step }
     if (spent > 0) placed.spent = spent
+    if (obj.attacked === true) placed.attacked = true
     byId.set(id, placed)
     hexOwner.set(key, id)
   }
@@ -535,6 +638,62 @@ export function toggleHexSide(
   return { ...map, sides: [...sides, side] }
 }
 
+/** Set or clear the bridge mark on a shared side (river mark is preserved). */
+export function setHexSideBridge(
+  map: MapData,
+  a: { q: number; r: number },
+  b: { q: number; r: number },
+  bridge: boolean,
+): MapData {
+  if (!inBounds(map, a.q, a.r) || !inBounds(map, b.q, b.r) || !hexesShareSide(a, b)) return map
+  const ordered = orderedSide(a, b)
+  const key = sideKey(ordered)
+  const sides = map.sides ?? []
+  const index = sides.findIndex((side) => sideKey(side) === key)
+  const current = index >= 0 ? sides[index]! : null
+  const river = !!current?.river
+  if (!river && !bridge) {
+    if (index < 0) return map
+    const next = sides.filter((_, i) => i !== index)
+    return next.length ? { ...map, sides: next } : { ...map, sides: undefined }
+  }
+  const side: HexSide = { ...ordered, river, bridge }
+  if (index >= 0) {
+    const next = sides.slice()
+    next[index] = side
+    return { ...map, sides: next }
+  }
+  return { ...map, sides: [...sides, side] }
+}
+
+/**
+ * Terrain + river/bridge sides + calibration only — no units, tokens, or campaign.
+ * Use this when promoting a hand-marked board to the shipped default.
+ */
+export function boardOnlyMap(map: MapData): MapData {
+  const next: MapData = {
+    version: 1,
+    width: map.width,
+    height: map.height,
+    tiles: map.tiles.slice(),
+  }
+  if (map.sides?.length) {
+    next.sides = map.sides.map((s) => ({ ...s }))
+  }
+  if (map.mapAlign) next.mapAlign = structuredClone(map.mapAlign)
+  if (map.cityCenters?.length) next.cityCenters = map.cityCenters.map((point) => ({ ...point }))
+  if (map.bridgeCenters?.length) next.bridgeCenters = map.bridgeCenters.map((point) => ({ ...point }))
+  return next
+}
+
+/**
+ * Optional post-load repairs for the shipped board.
+ * Empty while the default board is maintained by hand (rivers/bridges verified).
+ */
+export function applyShippedBoardFixes(map: MapData): MapData {
+  return map
+}
+
 const TOKEN_KINDS = new Set<TokenKind>([
   'transport',
   'apc',
@@ -545,6 +704,7 @@ const TOKEN_KINDS = new Set<TokenKind>([
   'destroy',
   'hospital',
   'pontoon',
+  'recon',
 ])
 
 function parseTokens(raw: unknown, width: number, height: number): MapToken[] {
@@ -566,7 +726,42 @@ function parseTokens(raw: unknown, width: number, height: number): MapToken[] {
     if (typeof obj.unitId === 'string' && unitById(obj.unitId)) tok.unitId = obj.unitId
     const days = Number(obj.days)
     if (Number.isInteger(days) && days >= 0) tok.days = days
+    if (typeof obj.healerId === 'string' && unitById(obj.healerId)) tok.healerId = obj.healerId
     if (obj.state === 'request' || obj.state === 'strike') tok.state = obj.state
+    if (Array.isArray(obj.attackerIds)) {
+      const ids = obj.attackerIds.filter(
+        (attackerId): attackerId is string =>
+          typeof attackerId === 'string' && !!unitById(attackerId),
+      )
+      tok.attackerIds = ids
+    }
+    if (typeof obj.ownerSide === 'string' && MAP_SIDES.has(obj.ownerSide as Side)) {
+      tok.ownerSide = obj.ownerSide as Side
+    }
+    if (typeof obj.workerId === 'string' && unitById(obj.workerId)) tok.workerId = obj.workerId
+    if (typeof obj.spentGearTokenId === 'string' && obj.spentGearTokenId) {
+      tok.spentGearTokenId = obj.spentGearTokenId
+    }
+    if (obj.operation === 'pontoon' || obj.operation === 'remove-pontoon' || obj.operation === 'mines' || obj.operation === 'clear-mines' || obj.operation === 'repair') {
+      tok.operation = obj.operation
+    }
+    if (Array.isArray(obj.usedByFormations)) {
+      tok.usedByFormations = obj.usedByFormations.filter((v): v is string => typeof v === 'string')
+    }
+    if (obj.detonationAttempted === true) tok.detonationAttempted = true
+    const q2 = Number(obj.q2)
+    const r2 = Number(obj.r2)
+    if (
+      Number.isInteger(q2) &&
+      Number.isInteger(r2) &&
+      q2 >= 0 &&
+      r2 >= 0 &&
+      q2 < width &&
+      r2 < height
+    ) {
+      tok.q2 = q2
+      tok.r2 = r2
+    }
     seen.add(id)
     out.push(tok)
   }

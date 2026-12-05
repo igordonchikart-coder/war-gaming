@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useLayoutEffect,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
@@ -17,8 +18,25 @@ interface FloatingAidProps {
   children: ReactNode
 }
 
+function clampPos(
+  x: number,
+  y: number,
+  elW: number,
+  elH: number,
+  parentW: number,
+  parentH: number,
+) {
+  const maxX = Math.max(8, parentW - elW - 8)
+  const maxY = Math.max(8, parentH - elH - 8)
+  return {
+    x: Math.min(Math.max(8, x), maxX),
+    y: Math.min(Math.max(8, y), maxY),
+  }
+}
+
 /**
  * Draggable overlay for player aids. Drag from the title bar (not from buttons).
+ * Keeps the panel inside the viewport when content grows (e.g. Battle console).
  */
 export function FloatingAid({
   label,
@@ -37,6 +55,34 @@ export function FloatingAid({
     originX: number
     originY: number
   } | null>(null)
+
+  const keepInView = useCallback(() => {
+    const el = rootRef.current
+    if (!el) return
+    const parent = el.offsetParent as HTMLElement | null
+    const parentW = parent?.clientWidth ?? window.innerWidth
+    const parentH = parent?.clientHeight ?? window.innerHeight
+    const elW = el.offsetWidth || width
+    const elH = el.offsetHeight || 120
+    setPos((prev) => {
+      const next = clampPos(prev.x, prev.y, elW, elH, parentW, parentH)
+      if (next.x === prev.x && next.y === prev.y) return prev
+      return next
+    })
+  }, [width])
+
+  useLayoutEffect(() => {
+    keepInView()
+    const el = rootRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(() => keepInView())
+    ro.observe(el)
+    window.addEventListener('resize', keepInView)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', keepInView)
+    }
+  }, [keepInView, children])
 
   const onPointerDown = useCallback(
     (e: ReactPointerEvent<HTMLDivElement>) => {
@@ -57,22 +103,29 @@ export function FloatingAid({
     [onRaise, pos.x, pos.y],
   )
 
-  const onPointerMove = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
-    const drag = dragRef.current
-    if (!drag || drag.pointerId !== e.pointerId) return
-    const parent = e.currentTarget.offsetParent as HTMLElement | null
-    const parentW = parent?.clientWidth ?? window.innerWidth
-    const parentH = parent?.clientHeight ?? window.innerHeight
-    const el = rootRef.current
-    const elW = el?.offsetWidth ?? width
-    const elH = el?.offsetHeight ?? 120
-    const nextX = drag.originX + (e.clientX - drag.startX)
-    const nextY = drag.originY + (e.clientY - drag.startY)
-    setPos({
-      x: Math.min(Math.max(8, nextX), Math.max(8, parentW - elW - 8)),
-      y: Math.min(Math.max(8, nextY), Math.max(8, parentH - Math.min(elH, 80) - 8)),
-    })
-  }, [width])
+  const onPointerMove = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      const drag = dragRef.current
+      if (!drag || drag.pointerId !== e.pointerId) return
+      const parent = e.currentTarget.offsetParent as HTMLElement | null
+      const parentW = parent?.clientWidth ?? window.innerWidth
+      const parentH = parent?.clientHeight ?? window.innerHeight
+      const el = rootRef.current
+      const elW = el?.offsetWidth ?? width
+      const elH = el?.offsetHeight ?? 120
+      setPos(
+        clampPos(
+          drag.originX + (e.clientX - drag.startX),
+          drag.originY + (e.clientY - drag.startY),
+          elW,
+          elH,
+          parentW,
+          parentH,
+        ),
+      )
+    },
+    [width],
+  )
 
   const endDrag = useCallback((e: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragRef.current
@@ -98,7 +151,10 @@ export function FloatingAid({
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      onFocusCapture={onRaise}
+      onFocusCapture={() => {
+        onRaise()
+        keepInView()
+      }}
     >
       {children}
     </div>

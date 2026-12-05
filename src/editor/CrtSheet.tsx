@@ -1,12 +1,14 @@
+import { useT } from '../i18n'
 import { CloseGlyph } from './sheetIcons'
 
 /** Full right board: CRT, terrain defense, ZOC, and VP / strength tracks. */
 export function CrtSheet({ onClose }: { onClose: () => void }) {
+  const t = useT()
   return (
-    <section className="aid aid--crt-board" aria-label="Combat results">
+    <section className="aid aid--crt-board" aria-label={t('crt.aria')}>
       <header className="aid__head">
-        <h2 className="aid__title">Combat</h2>
-        <button type="button" className="aid__close" onClick={onClose} aria-label="Close combat">
+        <h2 className="aid__title">{t('crt.title')}</h2>
+        <button type="button" className="aid__close" onClick={onClose} aria-label={t('crt.close')}>
           <CloseGlyph size={10} />
         </button>
       </header>
@@ -14,7 +16,7 @@ export function CrtSheet({ onClose }: { onClose: () => void }) {
         <img
           className="crt-art crt-art--board"
           src="/crt/board.jpg?v=1"
-          alt="Combat Results Table, terrain defense, zone of control, and tracks"
+          alt={t('crt.aria')}
           width={6271}
           height={13302}
         />

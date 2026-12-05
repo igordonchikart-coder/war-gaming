@@ -24,6 +24,9 @@ export interface HexSide {
 /** How the scene sits in the canvas viewport (not underlay↔hex calibration). */
 export type ViewportFitMode = 'contain' | 'width' | 'free'
 
+/** Rules VI.2: movement, declaration of every attack, then sequential resolution. */
+export type TurnPhase = 'movement' | 'declaration' | 'combat'
+
 /** Persisted underlay/grid calibration (also accepted as JSON key `underlay`). */
 export interface MapAlignPersist {
   /** Horizontal scale (legacy JSON `scale` is read as scaleX=scaleY when scaleX/Y absent). */
@@ -69,6 +72,9 @@ export type TokenKind =
   | 'destroy'
   | 'hospital'
   | 'pontoon'
+  | 'recon'
+
+export type EngineeringOperation = 'pontoon' | 'remove-pontoon' | 'mines' | 'clear-mines' | 'repair'
 
 /** A token on a hex and optionally bound to a regiment. */
 export interface MapToken {
@@ -78,10 +84,32 @@ export interface MapToken {
   r: number
   /** When set, the token rides with this unit. */
   unitId?: string
-  /** Hospital day counter (0 = placed today). */
+  /** Hospital date counter: 0 = placed today, 1 = full treatment day underway, 2 = healed. */
   days?: number
+  /** Medical company that started this hospital treatment. */
+  healerId?: string
   /** Stuka: request this turn, strike next. */
   state?: 'request' | 'strike'
+  /** Attack token: regiments joining this attack (same side). */
+  attackerIds?: string[]
+  /** Side that prepared a minefield / strategic marker. */
+  ownerSide?: 'free' | 'loyal' | 'bears' | 'fenrir'
+  /** Regiment performing a full-day engineering operation. */
+  workerId?: string
+  /** Equipment card spent to start this engineering work (restored if cancelled). */
+  spentGearTokenId?: string
+  /** Work represented by a Repair marker. */
+  operation?: EngineeringOperation
+  /** Divisions that crossed this pontoon during the current game day. */
+  usedByFormations?: string[]
+  /** A mined object permits only one remote-detonation attempt per game. */
+  detonationAttempted?: boolean
+  /**
+   * Shared hex-side for bridge / pontoon / edge Destroy.
+   * Together with `q`,`r` this is the neighbor pair of that border.
+   */
+  q2?: number
+  r2?: number
 }
 
 /** Character card attached to a division (or faction-wide). */
@@ -122,6 +150,11 @@ export interface MapData {
   characters?: CharacterAssignment[]
   /** Equipment / ammo attached to regiments. */
   gear?: UnitGear[]
+  /**
+   * Catalog ids of spent / lost equipment copies (multiset).
+   * Pool cards stay reusable templates; spent copies are shown gray in Divisions.
+   */
+  spentEquipment?: string[]
   /** Chosen weather. Absent means sun. Not taken from the calendar. */
   weather?: MapWeather
   /** Campaign day. Absent means 1 August 1944. Sundays have no extra rule. */
@@ -131,8 +164,45 @@ export interface MapData {
    * Absent means the weather was not rolled.
    */
   weatherFace?: 1 | 2 | 3 | 4 | 5 | 6
+  /**
+   * Whose player-turn phase it is in Play (`free` | `loyal` | `bears` | `fenrir`).
+   * Absent → first side with units on the map (or free).
+   */
+  activeSide?: 'free' | 'loyal' | 'bears' | 'fenrir'
+  /** Current phase of the active side's turn. Absent means movement. */
+  turnPhase?: TurnPhase
+  /** Counters eliminated by game effects cannot be placed again during this game. */
+  eliminated?: string[]
+  /**
+   * Ju 87 campaign uses spent this game (maximum three; one request at a time).
+   * Counted when a request is placed; refunded if that request is cancelled
+   * before it is left to arm as a strike.
+   */
+  stukaUsed?: number
   /** Calibration for underlay align + optional view zoom / layer. */
   mapAlign?: MapAlignPersist
+  /** Hand-marked visual centers of connected printed cities, in hex-local canvas pixels. */
+  cityCenters?: CityCenter[]
+  /** Hand-marked visual centers of printed bridge symbols. */
+  bridgeCenters?: BridgeCenter[]
+}
+
+export interface CityCenter {
+  /** A town hex identifying the connected city this point belongs to. */
+  q: number
+  r: number
+  /** Visual center on the printed map, relative to the hex-field origin. */
+  x: number
+  y: number
+}
+
+export interface BridgeCenter {
+  q: number
+  r: number
+  q2: number
+  r2: number
+  x: number
+  y: number
 }
 
 /** A roster counter sitting on one hex. The id is the piece, so it cannot be on two hexes. */
@@ -143,6 +213,8 @@ export interface PlacedUnit {
   step: 0 | 1
   /** OP already spent this turn. Absent means none. A new turn clears it. */
   spent?: number
+  /** This regiment already attacked today (VI.2.6). Cleared on New turn. */
+  attacked?: boolean
 }
 
 /** Weather for movement. The calendar does not assign one to a date. */

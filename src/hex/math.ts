@@ -80,6 +80,21 @@ export function axialToOddq(q: number, r: number): Axial {
   return { q: col, r: row }
 }
 
+/** Cube distance between two odd-q offset hexes. */
+export function oddqDistance(
+  a: { q: number; r: number },
+  b: { q: number; r: number },
+): number {
+  const aa = oddqToAxial(a.q, a.r)
+  const bb = oddqToAxial(b.q, b.r)
+  return (
+    (Math.abs(aa.q - bb.q) +
+      Math.abs(aa.q + aa.r - bb.q - bb.r) +
+      Math.abs(aa.r - bb.r)) /
+    2
+  )
+}
+
 /**
  * Flat-top odd-q neighbors in offset (col, row) space.
  * Column parity changes the ±row deltas (Red Blob Games).

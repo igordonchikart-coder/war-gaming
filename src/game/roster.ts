@@ -15,6 +15,10 @@ export type UnitPerk =
   | 'luchs'
   | 'sturm'
   | 'medical'
+  | 'recon'
+  | 'pioneer'
+  | 'sapper'
+  | 'garrison'
 
 export interface UnitDef {
   id: string
@@ -126,6 +130,30 @@ export const SIDE_COLORS: Record<Side, { fill: string; ink: string }> = {
   fenrir: { fill: '#3d4450', ink: '#f3efe4' },
 }
 
+/** Hex selection / hover ring — one solid per faction. */
+export const SIDE_HEX_OUTLINE: Record<Side, string> = {
+  free: '#c4a15a',
+  loyal: '#8ea4b8',
+  bears: '#9c3a32',
+  fenrir: '#5a6578',
+}
+
+/** Cardboard chip rim / drop-edge — faction ink (replaces kraft brown). */
+export const SIDE_FRAME: Record<Side, { stroke: string; edge: string }> = {
+  free: { stroke: 'rgba(168, 132, 58, 0.92)', edge: 'rgb(122, 94, 40)' },
+  loyal: { stroke: 'rgba(110, 132, 158, 0.92)', edge: 'rgb(72, 92, 114)' },
+  bears: { stroke: 'rgba(154, 58, 48, 0.92)', edge: 'rgb(110, 38, 30)' },
+  fenrir: { stroke: 'rgba(72, 80, 94, 0.92)', edge: 'rgb(42, 48, 58)' },
+}
+
+/** Same rim, darker — selected / armed counter. */
+export const SIDE_FRAME_SELECTED: Record<Side, { stroke: string; edge: string }> = {
+  free: { stroke: 'rgb(110, 82, 28)', edge: 'rgb(72, 52, 16)' },
+  loyal: { stroke: 'rgb(58, 78, 102)', edge: 'rgb(36, 50, 68)' },
+  bears: { stroke: 'rgb(104, 28, 22)', edge: 'rgb(68, 16, 12)' },
+  fenrir: { stroke: 'rgb(36, 42, 52)', edge: 'rgb(18, 22, 28)' },
+}
+
 export const SIDE_LABELS: Record<Side, string> = {
   free: 'Free Army',
   loyal: 'Loyalists',
@@ -211,29 +239,29 @@ export const ROSTER: readonly UnitDef[] = [
 
   { id: '5pg-5', side: 'free', formation: '5. Panzergrenadier', name: 'Pz.Kpfw. II Luchs', badge: '5', echelon: 'II', ap: [4, 2], op: [6, 3], perk: 'luchs' },
   { id: '5pg-55', side: 'free', formation: '5. Panzergrenadier', name: 'Sturmkompanie', badge: '55', echelon: 'III', ap: [5, 2], op: [6, 3], perk: 'sturm' },
-  { id: '5pg-56', side: 'free', formation: '5. Panzergrenadier', name: 'Pionierkompanie', badge: '56', echelon: 'III', ap: [5, 2], op: [6, 3], perk: null },
+  { id: '5pg-56', side: 'free', formation: '5. Panzergrenadier', name: 'Pionierkompanie', badge: '56', echelon: 'III', ap: [5, 2], op: [6, 3], perk: 'pioneer' },
 
-  { id: '1sich-mindelheim', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Mindelheim', badge: 'M', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
-  { id: '1sich-augsburg', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Augsburg', badge: 'A', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
-  { id: '1sich-landsberg', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Landsberg', badge: 'L', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
+  { id: '1sich-mindelheim', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Mindelheim', badge: 'M', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
+  { id: '1sich-augsburg', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Augsburg', badge: 'A', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
+  { id: '1sich-landsberg', side: 'free', formation: '1. Sicherungs', name: 'Ortskampfgruppe Landsberg', badge: 'L', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
 
   { id: 'gd-tiger', side: 'loyal', formation: 'Großdeutschland', name: 'Pz.Kpfw. VI Tiger', badge: 'Abt', echelon: 'II', ap: [4, 2], op: [6, 3], perk: 'armoredBreakthrough' },
   { id: 'gd-hummel', side: 'loyal', formation: 'Großdeutschland', name: '15 cm Hummel', badge: 'FR', echelon: 'III', ap: [4, 2], op: [6, 3], perk: 'artillery' },
   { id: 'gd-pj', side: 'loyal', formation: 'Großdeutschland', name: 'Panzerjägerkompanie', badge: 'GR', echelon: 'III', ap: [5, 2], op: [6, 3], perk: 'panzerjaeger' },
 
-  { id: '17gd-17', side: 'loyal', formation: '17. Grenadier', name: 'Pionierkompanie', badge: '17', echelon: 'III', ap: [2, 1], op: [3, 1], perk: null },
-  { id: '17gd-18', side: 'loyal', formation: '17. Grenadier', name: 'Minenräumkompanie', badge: '18', echelon: 'III', ap: [2, 1], op: [3, 1], perk: null },
+  { id: '17gd-17', side: 'loyal', formation: '17. Grenadier', name: 'Pionierkompanie', badge: '17', echelon: 'III', ap: [2, 1], op: [3, 1], perk: 'pioneer' },
+  { id: '17gd-18', side: 'loyal', formation: '17. Grenadier', name: 'Minenräumkompanie', badge: '18', echelon: 'III', ap: [2, 1], op: [3, 1], perk: 'sapper' },
   { id: '17gd-19', side: 'loyal', formation: '17. Grenadier', name: 'Sanitätskompanie', badge: '19', echelon: 'III', ap: [2, 1], op: [3, 1], perk: 'medical' },
 
-  { id: '133-muenchen', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm München', badge: 'M', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
-  { id: '133-augsburg', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm Augsburg', badge: 'A', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
-  { id: '133-landsberg', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm Landsberg', badge: 'L', echelon: 'III', ap: [1, 0], op: [2, 1], perk: null },
+  { id: '133-muenchen', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm München', badge: 'M', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
+  { id: '133-augsburg', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm Augsburg', badge: 'A', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
+  { id: '133-landsberg', side: 'loyal', formation: '133. Festungs', name: 'Volkssturm Landsberg', badge: 'L', echelon: 'III', ap: [1, 0], op: [2, 1], perk: 'garrison' },
 
   { id: '33rpd-33', side: 'loyal', formation: '33. Reserve-Panzer', name: 'E-10', badge: '33', echelon: 'III', ap: [4, 2], op: [5, 2], perk: 'assaultGun' },
   { id: '33rpd-104', side: 'loyal', formation: '33. Reserve-Panzer', name: 'Sturmkompanie', badge: '104', echelon: 'III', ap: [4, 2], op: [5, 2], perk: 'sturm' },
   { id: '33rpd-105', side: 'loyal', formation: '33. Reserve-Panzer', name: 'Sturmkompanie', badge: '105', echelon: 'III', ap: [4, 2], op: [5, 2], perk: 'sturm' },
 
-  { id: 'brb-4', side: 'bears', formation: 'The Red Bears', name: 'Aufklärungskompanie', badge: '4', echelon: 'III', ap: [2, 1], op: [5, 2], perk: null },
+  { id: 'brb-4', side: 'bears', formation: 'The Red Bears', name: 'Aufklärungskompanie', badge: '4', echelon: 'III', ap: [2, 1], op: [5, 2], perk: 'recon' },
   { id: 'brb-5', side: 'bears', formation: 'The Red Bears', name: 'Sturmkompanie', badge: '5', echelon: 'III', ap: [2, 1], op: [5, 2], perk: 'sturm' },
   { id: 'brb-6', side: 'bears', formation: 'The Red Bears', name: 'Sturmkompanie', badge: '6', echelon: 'III', ap: [2, 1], op: [5, 2], perk: 'sturm' },
 

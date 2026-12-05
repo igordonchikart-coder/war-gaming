@@ -2,39 +2,88 @@
 export const COUNTER_FONT_FAMILY = 'Brown Beige'
 export const COUNTER_FONT_URL = '/fonts/BrownBeige.ttf'
 
+/**
+ * Map mark glyphs (OP costs, unavailable X).
+ * Designer: Bahnschrift Bold Condensed — wght 700, wdth 75.
+ */
+export const MARK_FONT_FAMILY = 'Bahnschrift Mark'
+export const MARK_FONT_URL = '/fonts/Bahnschrift.ttf'
+/** Bold Condensed axes from the variable face. */
+export const MARK_FONT_WEIGHT = 700
+export const MARK_FONT_WIDTH = 75
+
 const STAT_OUTER_RADIUS = 0.113
 const STAT_RING_RADIUS = 0.101
 const STAT_FILL_RADIUS = 0.092
 
 let fontPromise: Promise<boolean> | null = null
+let markFontPromise: Promise<boolean> | null = null
+
+async function loadFace(
+  family: string,
+  url: string,
+  opts?: { weight?: string; stretch?: string },
+): Promise<boolean> {
+  try {
+    const face = new FontFace(family, `url(${url})`, {
+      style: 'normal',
+      weight: opts?.weight ?? '400',
+      stretch: opts?.stretch,
+      display: 'swap',
+    })
+    const loaded = await face.load()
+    document.fonts.add(loaded)
+    const stretch = opts?.stretch ? `${opts.stretch} ` : ''
+    await document.fonts.load(`${stretch}24px "${family}"`)
+    return document.fonts.check(`${stretch}24px "${family}"`)
+  } catch {
+    return false
+  }
+}
 
 export function ensureCounterFont(): Promise<boolean> {
   if (typeof document === 'undefined') return Promise.resolve(false)
   if (fontPromise) return fontPromise
-  fontPromise = (async () => {
-    try {
-      const face = new FontFace(COUNTER_FONT_FAMILY, `url(${COUNTER_FONT_URL})`, {
-        style: 'normal',
-        weight: '400',
-        display: 'swap',
-      })
-      const loaded = await face.load()
-      document.fonts.add(loaded)
-      await document.fonts.load(`24px "${COUNTER_FONT_FAMILY}"`)
-      return document.fonts.check(`24px "${COUNTER_FONT_FAMILY}"`)
-    } catch {
-      return false
-    }
-  })()
+  fontPromise = loadFace(COUNTER_FONT_FAMILY, COUNTER_FONT_URL)
   return fontPromise
 }
 
+export function ensureMarkFont(): Promise<boolean> {
+  if (typeof document === 'undefined') return Promise.resolve(false)
+  if (markFontPromise) return markFontPromise
+  markFontPromise = loadFace(MARK_FONT_FAMILY, MARK_FONT_URL, {
+    weight: String(MARK_FONT_WEIGHT),
+    stretch: `${MARK_FONT_WIDTH}%`,
+  })
+  return markFontPromise
+}
+
 export function ensureCounterArt(): Promise<void> {
-  return ensureCounterFont().then(() => undefined)
+  return Promise.all([ensureCounterFont(), ensureMarkFont()]).then(() => undefined)
 }
 
 export function counterFontCss(sizePx: number): string {
   return `${Math.max(1, sizePx)}px "${COUNTER_FONT_FAMILY}", Georgia, serif`
+}
+
+export function markFontCss(sizePx: number): string {
+  return `${MARK_FONT_WEIGHT} ${Math.max(1, sizePx)}px "${MARK_FONT_FAMILY}", "Segoe UI", sans-serif`
+}
+
+/** Apply Bahnschrift Bold Condensed on a canvas context. */
+export function applyMarkFont(
+  ctx: CanvasRenderingContext2D,
+  sizePx: number,
+): void {
+  ctx.font = markFontCss(sizePx)
+  const stretch = `${MARK_FONT_WIDTH}%`
+  if ('fontStretch' in ctx) {
+    ;(ctx as unknown as { fontStretch: string }).fontStretch = stretch
+  }
+  if ('fontVariationSettings' in ctx) {
+    ;(ctx as CanvasRenderingContext2D & { fontVariationSettings: string }).fontVariationSettings =
+      `"wght" ${MARK_FONT_WEIGHT}, "wdth" ${MARK_FONT_WIDTH}`
+  }
 }
 
 function drawPrintedStat(

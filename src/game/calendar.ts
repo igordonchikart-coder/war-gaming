@@ -4,6 +4,7 @@
  */
 
 import type { CampaignDate, CampaignMonth } from '../map/model/types'
+import { formatCampaignDateI18n, formatCampaignShortI18n } from '../i18n'
 import type { Weather } from './tables'
 
 export const CAMPAIGN_MONTHS: readonly {
@@ -86,13 +87,11 @@ export function nextCampaignDate(date: CampaignDate): CampaignDate | null {
 }
 
 export function formatCampaignDate(date: CampaignDate): string {
-  const month = CAMPAIGN_MONTHS.find((row) => row.month === date.month)
-  return month ? `${date.day} ${month.genitive}` : `${date.day}`
+  return formatCampaignDateI18n(date)
 }
 
 export function formatCampaignShort(date: CampaignDate): string {
-  const month = CAMPAIGN_MONTHS.find((row) => row.month === date.month)
-  return month ? `${date.day} ${month.short}` : `${date.day}`
+  return formatCampaignShortI18n(date)
 }
 
 /**

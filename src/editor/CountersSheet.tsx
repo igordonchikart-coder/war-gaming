@@ -1,10 +1,12 @@
-import type { PlacedUnit } from '../map/model/types'
+import type { MapData, PlacedUnit } from '../map/model/types'
 import { ROSTER, resetAllUnitStats, unitStatsAreCustom } from '../game/roster'
 import { CloseGlyph } from './sheetIcons'
 import { UnitTray } from './UnitTray'
 
 export function CountersSheet({
+  map,
   units,
+  eliminated,
   armedId,
   armedStep,
   onArm,
@@ -14,7 +16,9 @@ export function CountersSheet({
   viewScale,
   onClose,
 }: {
+  map: MapData
   units: readonly PlacedUnit[]
+  eliminated: readonly string[]
   armedId: string | null
   armedStep: 0 | 1
   onArm: (id: string, step?: 0 | 1) => void
@@ -49,7 +53,9 @@ export function CountersSheet({
         </div>
       </header>
       <UnitTray
+        map={map}
         units={units}
+        eliminated={eliminated}
         armedId={armedId}
         armedStep={armedStep}
         onArm={onArm}
